@@ -17,6 +17,7 @@ describe("workers-ai provider", () => {
     expect(model).toBe("@cf/openai/gpt-oss-120b");
     expect(inputs.response_format).toMatchObject({ type: "json_schema", json_schema: { name: "grade", strict: true } });
     expect(inputs.reasoning_effort).toBe("low");
+    expect(inputs.max_tokens).toBe(500 + 2000); // answer budget + reasoning headroom for gpt-oss
     expect(opts).toEqual({ gateway: { id: "skill-eval" } });
   });
 
@@ -70,5 +71,17 @@ describe("anthropic provider (AI Gateway)", () => {
 
   it("requires a gateway id", async () => {
     await expect(runAgent({ ...env, LLM_GRADER: "anthropic:claude-opus-5-5", AI_GATEWAY_ID: "" }, call)).rejects.toThrow(/AI_GATEWAY_ID/);
+  });
+});
+
+describe("gateway-compat provider", () => {
+  it("calls {gateway base URL}/compat/chat/completions", async () => {
+    const getUrl = vi.fn(async (p?: string) => `https://gateway.ai.cloudflare.com/v1/acct/skill-eval/${p ?? ""}`);
+    const f = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content: '{"score":1,"feedback":"x"}' }, finish_reason: "stop" }] }), { status: 200 }));
+    const fakeEnv = { ...env, LLM_GRADER: "gateway-compat:openai/gpt-5.2", AI_GATEWAY_ID: "skill-eval", AI: { gateway: () => ({ getUrl }) } as unknown as Ai };
+    await expect(runAgent(fakeEnv, call)).resolves.toEqual({ score: 1, feedback: "x" });
+    expect(getUrl).toHaveBeenCalledWith();
+    expect(String(f.mock.calls[0]![0])).toBe("https://gateway.ai.cloudflare.com/v1/acct/skill-eval/compat/chat/completions");
   });
 });

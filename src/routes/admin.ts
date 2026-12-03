@@ -359,8 +359,8 @@ admin.post("/tests/:id/invitations", async (c) => {
   const input = await body(c, inviteRequest);
   await c.env.DB.prepare(
     `INSERT INTO people (id, name, email, kind) VALUES (?, ?, ?, ?)
-     ON CONFLICT(email) DO UPDATE SET name = excluded.name, kind = excluded.kind`,
-  ).bind(newId("pp"), input.name, input.email, input.kind).run();
+     ON CONFLICT(email) DO UPDATE SET name = excluded.name, kind = COALESCE(?, kind)`,
+  ).bind(newId("pp"), input.name, input.email, input.kind ?? "candidate", input.kind ?? null).run();
   const person = await c.env.DB.prepare("SELECT id, name, email, kind FROM people WHERE email = ?").bind(input.email)
     .first<{ id: string; name: string; email: string; kind: string }>();
 
@@ -440,7 +440,12 @@ admin.post("/sessions/:id/revoke", async (c) => {
 admin.post("/sessions/:id/reevaluate", async (c) => {
   const s = await getSession(c.env.DB, c.req.param("id"));
   if (!["completed", "evaluated", "failed"].includes(s.status)) fail(409, `Session cannot be re-evaluated in status ${s.status}`);
-  const workflowId = await startEvaluation(c.env, s.id, c.req.query("regrade") === "true");
+  let workflowId: string;
+  try {
+    workflowId = await startEvaluation(c.env, s.id, c.req.query("regrade") === "true");
+  } catch {
+    fail(503, "Could not start the evaluation workflow; try again");
+  }
   return c.json({ session_id: s.id, status: "evaluating", workflow_id: workflowId }, 202);
 });
 

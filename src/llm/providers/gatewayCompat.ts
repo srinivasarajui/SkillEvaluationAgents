@@ -10,7 +10,9 @@ export const gatewayCompatProvider: LlmProvider = {
   id: "gateway-compat",
   async completeJson(env: Env, model: string, req: LlmJsonRequest): Promise<LlmResult> {
     if (!env.AI_GATEWAY_ID) throw new LlmError("AI_GATEWAY_ID must be set to use the gateway-compat provider", false);
-    const base = (await env.AI.gateway(env.AI_GATEWAY_ID).getUrl("compat")).replace(/\/$/, "");
+    // "compat" is not a getUrl() provider: take the gateway's base URL (.../v1/{account}/{gateway}) and add the
+    // OpenAI-compatible path, .../compat/chat/completions.
+    const base = `${(await env.AI.gateway(env.AI_GATEWAY_ID).getUrl()).replace(/\/$/, "")}/compat`;
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (env.AI_GATEWAY_TOKEN) headers["cf-aig-authorization"] = `Bearer ${env.AI_GATEWAY_TOKEN}`;
     if (env.GATEWAY_PROVIDER_API_KEY) headers.Authorization = `Bearer ${env.GATEWAY_PROVIDER_API_KEY}`;

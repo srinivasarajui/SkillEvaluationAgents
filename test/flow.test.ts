@@ -1,4 +1,6 @@
 import { env, exports } from "cloudflare:workers";
+import type { Env } from "../src/env";
+import { startEvaluation } from "../src/services/session";
 import { describe, expect, it } from "vitest";
 
 const ADMIN = { Authorization: "Bearer test-admin-key", "Content-Type": "application/json" };
@@ -186,6 +188,35 @@ describe("end-to-end adaptive evaluation (mock agents)", () => {
     res = await call(`/api/session/${token}/answer`, { body: { item_id: res.json.item.id, text: "latency vs cost" }, admin: false });
     expect(res.json.item.is_followup).toBe(false);
     expect(res.json.item.number).toBe(2);
+  });
+
+  it("PATCH keeps unsent test settings; re-inviting keeps the person's kind", async () => {
+    const topic = await call("/api/admin/topics", { body: { name: "Go" } });
+    const test = await call("/api/admin/tests", {
+      body: { title: "Go", purpose: "internal", duration_minutes: 90, source_mode: "ai_only", followups_enabled: false, question_types: ["text"], topics: [{ topic_id: topic.json.topic.id }] },
+    });
+    const id = test.json.test.id;
+    const p = await call(`/api/admin/tests/${id}`, { method: "PATCH", body: { title: "Go (renamed)" } });
+    expect(p.status).toBe(200);
+    expect(p.json.test).toMatchObject({ title: "Go (renamed)", purpose: "internal", duration_minutes: 90, source_mode: "ai_only", followups_enabled: false, question_types: ["text"] });
+
+    expect((await call(`/api/admin/tests/${id}/publish`, { body: {} })).status).toBe(200);
+    await call(`/api/admin/tests/${id}/invitations`, { body: { name: "Di", email: "di@example.com", kind: "employee" } });
+    await call(`/api/admin/tests/${id}/invitations`, { body: { name: "Di", email: "di@example.com" } });
+    const person = await env.DB.prepare("SELECT kind FROM people WHERE email = ?").bind("di@example.com").first<{ kind: string }>();
+    expect(person!.kind).toBe("employee");
+  });
+
+  it("marks the session failed when the evaluation workflow cannot start", async () => {
+    const topic = await call("/api/admin/topics", { body: { name: "Rust" } });
+    const test = await call("/api/admin/tests", { body: { title: "Rust", question_types: ["mcq_single"], topics: [{ topic_id: topic.json.topic.id }] } });
+    await call(`/api/admin/tests/${test.json.test.id}/publish`, { body: {} });
+    const inv = await call(`/api/admin/tests/${test.json.test.id}/invitations`, { body: { name: "Ed", email: "ed@example.com" } });
+    const broken = { ...env, EVALUATION_WORKFLOW: { create: async () => { throw new Error("quota exceeded"); } } } as unknown as Env;
+    await expect(startEvaluation(broken, inv.json.session_id)).rejects.toThrow("quota exceeded");
+    const s = await env.DB.prepare("SELECT status, error FROM sessions WHERE id = ?").bind(inv.json.session_id).first<{ status: string; error: string }>();
+    expect(s).toMatchObject({ status: "failed" });
+    expect(s!.error).toMatch(/quota exceeded/);
   });
 
   it("protects the admin API and validates tokens", async () => {

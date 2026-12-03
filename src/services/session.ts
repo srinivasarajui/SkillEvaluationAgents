@@ -125,10 +125,11 @@ async function obtainQuestion(env: Env, ctx: SessionCtx, target: Target): Promis
       console.error("live generation failed", e);
     }
   }
-  return pickFromBank(env.DB, ctx, target, false);
+  // ai_only means no bank questions at all, even when generation fails (the topic is then exhausted).
+  return mode === "ai_only" ? null : pickFromBank(env.DB, ctx, target, false);
 }
 
-async function insertItem(db: D1Database, sessionId: string, fields: Omit<ItemRow, "id" | "session_id" | "seq" | "status" | "response_json" | "score" | "feedback" | "confidence" | "graded_by" | "presented_at" | "answered_at" | "graded_at">): Promise<ItemRow> {
+async function insertItem(db: D1Database, sessionId: string, fields: Omit<ItemRow, "id" | "session_id" | "seq" | "status" | "response_json" | "score" | "feedback" | "confidence" | "graded_by" | "presented_at" | "answered_at" | "graded_at">): Promise<{ item: ItemRow; created: boolean }> {
   const id = newId("it");
   try {
     await db.prepare(
@@ -142,10 +143,10 @@ async function insertItem(db: D1Database, sessionId: string, fields: Omit<ItemRo
   } catch (e) {
     // NFR-6: another request already opened an item — return that one.
     const open = await db.prepare("SELECT * FROM session_items WHERE session_id = ? AND status = 'presented'").bind(sessionId).first<ItemRow>();
-    if (open) return open;
+    if (open) return { item: open, created: false };
     throw e;
   }
-  return (await db.prepare("SELECT * FROM session_items WHERE id = ?").bind(id).first<ItemRow>())!;
+  return { item: (await db.prepare("SELECT * FROM session_items WHERE id = ?").bind(id).first<ItemRow>())!, created: true };
 }
 
 export type NextResult = { item: ItemRow } | { end: EndReason };
@@ -176,8 +177,7 @@ export async function openNextItem(env: Env, ctx: SessionCtx, items: ItemRow[]):
       continue;
     }
     const shown = present(q.type, JSON.parse(q.content_json), JSON.parse(q.answer_key_json));
-    await env.DB.prepare("UPDATE questions SET times_used = times_used + 1 WHERE id = ?").bind(q.id).run();
-    const item = await insertItem(env.DB, ctx.session.id, {
+    const { item, created } = await insertItem(env.DB, ctx.session.id, {
       question_id: q.id,
       parent_item_id: null,
       topic_id: q.topic_id,
@@ -189,6 +189,10 @@ export async function openNextItem(env: Env, ctx: SessionCtx, items: ItemRow[]):
       content_json: JSON.stringify(shown.content),
       answer_key_json: JSON.stringify(shown.key),
     });
+    // insertItem returns another request's open item when it lost a race; only count questions actually shown.
+    if (created) {
+      await env.DB.prepare("UPDATE questions SET times_used = times_used + 1 WHERE id = ?").bind(q.id).run();
+    }
     return { item };
   }
   return { end: "exhausted" };
@@ -317,7 +321,7 @@ export async function answerItem(env: Env, ctx: SessionCtx, itemId: string, payl
   if (remainingMs(ctx.session) <= 0) return { end: "time_up" };
 
   if (followup) {
-    const fu = await insertItem(env.DB, ctx.session.id, {
+    const { item: fu } = await insertItem(env.DB, ctx.session.id, {
       question_id: null,
       parent_item_id: item.id,
       topic_id: item.topic_id,
@@ -344,15 +348,28 @@ export async function endSession(env: Env, session: SessionRow, reason: EndReaso
   ]);
   if (!res!.meta.changes) return false;
   Object.assign(session, { status: "completed", ended_at: at, end_reason: reason });
-  await startEvaluation(env, session.id);
-  session.status = "evaluating";
+  try {
+    await startEvaluation(env, session.id);
+    session.status = "evaluating";
+  } catch (e) {
+    // The session is already marked failed (an admin can re-evaluate); the taker's request still succeeds.
+    console.error("could not start evaluation", e);
+    session.status = "failed";
+  }
   return true;
 }
 
 export async function startEvaluation(env: Env, sessionId: string, regrade = false): Promise<string> {
   const id = `${sessionId}-${Date.now().toString(36)}`;
   await env.DB.prepare("UPDATE sessions SET status = 'evaluating', workflow_id = ?, error = NULL WHERE id = ?").bind(id, sessionId).run();
-  await env.EVALUATION_WORKFLOW.create({ id, params: { sessionId, regrade } });
+  try {
+    await env.EVALUATION_WORKFLOW.create({ id, params: { sessionId, regrade } });
+  } catch (e) {
+    // Never leave the session stuck in 'evaluating': mark it failed so an admin can re-evaluate it.
+    const msg = `Could not start evaluation: ${e instanceof Error ? e.message : String(e)}`.slice(0, 1000);
+    await env.DB.prepare("UPDATE sessions SET status = 'failed', error = ? WHERE id = ? AND workflow_id = ?").bind(msg, sessionId, id).run();
+    throw e;
+  }
   return id;
 }
 

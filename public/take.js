@@ -18,6 +18,7 @@ async function api(path, body) {
   return data;
 }
 
+let nextTimeUpCheck = 0;
 function setClock(state) {
   if (state.remaining_seconds == null) { deadline = null; $("#timer").textContent = ""; return; }
   deadline = Date.now() + state.remaining_seconds * 1000;
@@ -30,7 +31,11 @@ function tick() {
   const el = $("#timer");
   el.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} left`;
   el.classList.toggle("low", s < 120);
-  if (s === 0 && !busy) refresh();
+  // Ask the server once when time runs out, then back off (it ends the session after a short grace period).
+  if (s === 0 && !busy && Date.now() >= nextTimeUpCheck) {
+    nextTimeUpCheck = Date.now() + 10_000;
+    refresh();
+  }
 }
 
 // ---- Integrity signals (FR-23): batched, never affect the score -----------------------

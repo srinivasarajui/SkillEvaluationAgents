@@ -51,26 +51,40 @@ const testTopic = z.object({
   subtopic_ids: z.array(z.string().min(1)).max(50).default([]),
 });
 
-export const testCreate = z.object({
+/** Test fields without defaults: updates must only touch the keys they send. */
+const testFields = z.object({
   title: text(200).min(1),
-  description: text(5000).default(""),
-  purpose: z.enum(["hiring", "internal"]).default("hiring"),
-  duration_minutes: z.number().int().min(5).max(300).default(45),
-  start_difficulty: z.number().int().min(1).max(5).default(3),
-  max_questions: z.number().int().min(1).max(200).default(40),
-  question_types: z.array(z.enum(QUESTION_TYPES)).min(1).default([...QUESTION_TYPES]),
-  source_mode: z.enum(["hybrid", "bank_only", "ai_only"]).default("hybrid"),
-  followups_enabled: z.boolean().default(true),
-  max_followups: z.number().int().min(0).max(3).default(1),
-  report_visibility: z.enum(["evaluator", "candidate_summary", "candidate_full"]).optional(),
+  description: text(5000),
+  purpose: z.enum(["hiring", "internal"]),
+  duration_minutes: z.number().int().min(5).max(300),
+  start_difficulty: z.number().int().min(1).max(5),
+  max_questions: z.number().int().min(1).max(200),
+  question_types: z.array(z.enum(QUESTION_TYPES)).min(1),
+  source_mode: z.enum(["hybrid", "bank_only", "ai_only"]),
+  followups_enabled: z.boolean(),
+  max_followups: z.number().int().min(0).max(3),
+  report_visibility: z.enum(["evaluator", "candidate_summary", "candidate_full"]),
   topics: z.array(testTopic).min(1).max(20),
 });
-export const testUpdate = testCreate.partial();
+
+export const testCreate = testFields.extend({
+  description: testFields.shape.description.default(""),
+  purpose: testFields.shape.purpose.default("hiring"),
+  duration_minutes: testFields.shape.duration_minutes.default(45),
+  start_difficulty: testFields.shape.start_difficulty.default(3),
+  max_questions: testFields.shape.max_questions.default(40),
+  question_types: testFields.shape.question_types.default([...QUESTION_TYPES]),
+  source_mode: testFields.shape.source_mode.default("hybrid"),
+  followups_enabled: testFields.shape.followups_enabled.default(true),
+  max_followups: testFields.shape.max_followups.default(1),
+  report_visibility: testFields.shape.report_visibility.optional(),
+});
+export const testUpdate = testFields.partial();
 
 export const inviteRequest = z.object({
   name: text(200).min(1),
   email: z.string().trim().toLowerCase().pipe(z.email()).pipe(z.string().max(320)),
-  kind: z.enum(["candidate", "employee"]).default("candidate"),
+  kind: z.enum(["candidate", "employee"]).optional(),
   expires_in_days: z.number().int().min(1).max(90).optional(),
 });
 
