@@ -23,10 +23,10 @@
     }
   ],
 
-  // LLM for the question generator, answer evaluator and report writer agents.
+  // Workers AI (default LLM provider) — also used to resolve AI Gateway URLs.
   "ai": { "binding": "AI" },
 
-  // Durable, retried evaluation pipeline that runs after a candidate submits.
+  // Durable, retried post-session evaluation (grading leftovers, scores, report).
   "workflows": [
     {
       "name": "skill-evaluation-workflow",
@@ -35,11 +35,22 @@
     }
   ],
 
+  // Close sessions whose time ran out while the taker was away.
+  "triggers": { "crons": ["*/5 * * * *"] },
+
   "vars": {
-    "AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-    // "live" uses Workers AI; "mock" returns deterministic fake output (offline dev/tests).
-    "AI_MODE": "live",
+    // Model per agent as "provider:model". Providers: workers-ai (default), anthropic (via AI Gateway),
+    // gateway-compat (any provider via AI Gateway), mock (offline). LLM_GENERATOR / LLM_GRADER /
+    // LLM_REPORTER override LLM_DEFAULT for one agent, e.g. "anthropic:claude-opus-5-5".
+    "LLM_DEFAULT": "workers-ai:@cf/openai/gpt-oss-120b",
+    // AI Gateway name: routes Workers AI calls through it (logs, caching, rate limits);
+    // required for the anthropic and gateway-compat providers. Leave empty to call Workers AI directly.
+    "AI_GATEWAY_ID": "",
     "INVITE_TTL_DAYS": "7"
   }
-  // Secret: npx wrangler secret put ADMIN_API_KEY   (locally: put it in .dev.vars)
+  // Secrets (npx wrangler secret put <NAME>; locally in .dev.vars):
+  //   ADMIN_API_KEY      — required, protects /api/admin
+  //   AI_GATEWAY_TOKEN   — if the gateway is authenticated
+  //   ANTHROPIC_API_KEY  — only for BYOK (omit when the key is stored in the gateway / Unified Billing)
+  //   GATEWAY_PROVIDER_API_KEY — provider key for gateway-compat, if not stored in the gateway
 }

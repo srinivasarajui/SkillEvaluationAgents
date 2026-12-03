@@ -1,83 +1,91 @@
 import { z } from "zod";
 import type { Env } from "../env";
-import type { Level, Recommendation } from "../lib/types";
-import { callJson } from "./llm";
+import { runAgent } from "../llm/router";
+import type { Recommendation } from "../lib/types";
 
-export interface ReportRequest {
-  assessmentTitle: string;
-  role: string;
-  passScore: number;
-  overall: number;
-  skills: { name: string; score: number; level: Level }[];
-  /** Per-question outcomes; no candidate identity is sent to the model. */
-  items: { skill: string; type: string; difficulty: number; score: number; feedback: string }[];
+export interface ReportInput {
+  testTitle: string;
+  purpose: "hiring" | "internal";
+  overall: number | null;
+  topics: {
+    name: string;
+    score: number | null;
+    level: string | null;
+    stdError: number | null;
+    subtopics: string[];
+    items: { subtopic: string | null; type: string; focus: string; difficulty: number; score: number; feedback: string; followup: boolean }[];
+  }[];
 }
 
-export interface Report {
+export interface ReportOutput {
   summary: string;
-  strengths: string[];
-  gaps: string[];
-  recommendation: Recommendation;
+  topics: { topic: string; assessment: string; strengths: string[]; gaps: string[]; design_and_best_practices: string }[];
+  recommendation: Recommendation | null;
+  learning_plan: string[];
 }
 
 const schema = z.object({
   summary: z.string().min(1),
-  strengths: z.array(z.string()).max(8),
-  gaps: z.array(z.string()).max(8),
-  recommendation: z.enum(["strong_yes", "yes", "lean_no", "no"]),
+  topics: z.array(
+    z.object({
+      topic: z.string(),
+      assessment: z.string(),
+      strengths: z.array(z.string()),
+      gaps: z.array(z.string()),
+      design_and_best_practices: z.string(),
+    }),
+  ),
+  recommendation: z.enum(["strong_yes", "yes", "lean_no", "no"]).nullable(),
+  learning_plan: z.array(z.string()),
 });
 
-const jsonSchema = {
-  type: "object",
-  properties: {
-    summary: { type: "string" },
-    strengths: { type: "array", items: { type: "string" } },
-    gaps: { type: "array", items: { type: "string" } },
-    recommendation: { type: "string", enum: ["strong_yes", "yes", "lean_no", "no"] },
-  },
-  required: ["summary", "strengths", "gaps", "recommendation"],
-};
+const SYSTEM = `You are the Report Writer agent of an adaptive technical assessment.
+Write an evidence-based report for the evaluator from the graded results. Scores are 0–10 per topic, from an adaptive test: the difficulty (1–5) of items rose when the person did well, so consider both scores and the difficulty reached.
+- summary: 3–6 sentences on the overall skill profile.
+- topics: one entry per topic — assessment (2–4 sentences), strengths and gaps (short phrases, ≤ 5 each, cite sub-topics), and design_and_best_practices: how well they understand WHY things are done (design choices, trade-offs, best practices), based on design/best_practice/follow-up items.
+- recommendation: for purpose "hiring" one of strong_yes | yes | lean_no | no (advisory, consistent with the scores); for "internal" null.
+- learning_plan: 3–6 prioritised, concrete next steps (for hiring: what to probe in the next interview).
+Ground every statement in the data given. Do not speculate about the person's identity, background or personality. Reply with JSON only.`;
 
-const SYSTEM = `You are the Report Writer agent of a technical skill assessment platform.
-Given graded results, write a concise, evidence-based report for the hiring team.
-- summary: 3-5 sentences on overall skill profile, grounded only in the results given.
-- strengths / gaps: short bullet phrases (max 5 each), each tied to a skill.
-- recommendation: strong_yes | yes | lean_no | no for the target role, consistent with the scores and pass mark.
-Do not speculate about the person's background, personality or identity. Reply with JSON only.`;
-
-export function mockReport(req: ReportRequest): Report {
-  const sorted = [...req.skills].sort((a, b) => b.score - a.score);
-  const recommendation: Recommendation =
-    req.overall >= Math.max(85, req.passScore + 15) ? "strong_yes"
-    : req.overall >= req.passScore ? "yes"
-    : req.overall >= req.passScore - 15 ? "lean_no"
-    : "no";
+export function mockReport(input: ReportInput): ReportOutput {
+  const overall = input.overall ?? 0;
   return {
-    summary: `Overall score ${req.overall}% against a pass mark of ${req.passScore}% for "${req.assessmentTitle}".`,
-    strengths: sorted.filter((s) => s.score >= 60).map((s) => `${s.name}: ${s.level} (${s.score}%)`),
-    gaps: sorted.filter((s) => s.score < 60).map((s) => `${s.name}: ${s.level} (${s.score}%)`),
-    recommendation,
+    summary: `Overall ${overall}/10 across ${input.topics.length} topic(s) in "${input.testTitle}".`,
+    topics: input.topics.map((t) => ({
+      topic: t.name,
+      assessment: t.score === null ? "Not assessed." : `Scored ${t.score}/10 (${t.level}).`,
+      strengths: t.items.filter((i) => i.score >= 0.7).slice(0, 3).map((i) => `${i.subtopic ?? t.name}: ${i.type} at difficulty ${i.difficulty}`),
+      gaps: t.items.filter((i) => i.score < 0.5).slice(0, 3).map((i) => `${i.subtopic ?? t.name}: ${i.type} at difficulty ${i.difficulty}`),
+      design_and_best_practices: "Mock assessment of design understanding.",
+    })),
+    recommendation: input.purpose === "hiring" ? (overall >= 8 ? "strong_yes" : overall >= 6 ? "yes" : overall >= 4 ? "lean_no" : "no") : null,
+    learning_plan: input.topics.filter((t) => (t.score ?? 0) < 6).map((t) => `Strengthen ${t.name}`),
   };
 }
 
-export async function writeReport(env: Env, req: ReportRequest): Promise<Report> {
+export async function writeReport(env: Env, input: ReportInput): Promise<ReportOutput> {
   const user = [
-    `Assessment: ${req.assessmentTitle}${req.role ? ` (role: ${req.role})` : ""}`,
-    `Pass mark: ${req.passScore}%. Overall score: ${req.overall}%.`,
-    `Skill scores:\n${req.skills.map((s) => `- ${s.name}: ${s.score}% (${s.level})`).join("\n")}`,
-    `Graded items:\n${req.items
-      .map((i, n) => `${n + 1}. [${i.skill}, ${i.type}, difficulty ${i.difficulty}] score ${Math.round(i.score * 100)}% — ${i.feedback.slice(0, 300)}`)
-      .join("\n")}`,
+    `Test: ${input.testTitle} (purpose: ${input.purpose}). Overall score: ${input.overall ?? "n/a"}/10.`,
+    ...input.topics.map((t) =>
+      [
+        `## ${t.name}: ${t.score ?? "not assessed"}/10${t.level ? ` (${t.level}, ±${t.stdError})` : ""}; sub-topics in scope: ${t.subtopics.join(", ") || "—"}`,
+        ...t.items.map(
+          (i, n) =>
+            `${n + 1}. [${i.subtopic ?? "general"} · ${i.followup ? "follow-up" : i.type} · ${i.focus} · d${i.difficulty}] ${Math.round(i.score * 100)}% — ${i.feedback.slice(0, 280)}`,
+        ),
+      ].join("\n"),
+    ),
   ].join("\n\n");
 
-  return callJson(env, {
-    agent: "Report Writer",
+  const out = await runAgent(env, {
+    role: "reporter",
     system: SYSTEM,
     user,
+    schemaName: "report",
     schema,
-    jsonSchema,
-    maxTokens: 1000,
-    temperature: 0.3,
-    mock: () => mockReport(req),
+    maxTokens: 6000,
+    effort: "medium",
+    mock: () => mockReport(input),
   });
+  return { ...out, recommendation: input.purpose === "hiring" ? out.recommendation : null };
 }

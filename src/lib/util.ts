@@ -27,7 +27,7 @@ export const nowIso = (): string => new Date().toISOString();
 
 export const addMs = (iso: string, ms: number): string => new Date(Date.parse(iso) + ms).toISOString();
 
-export function fail(status: 400 | 401 | 403 | 404 | 409 | 410 | 422 | 502, message: string): never {
+export function fail(status: 400 | 401 | 403 | 404 | 409 | 410 | 422 | 502 | 503, message: string): never {
   throw new HTTPException(status, { message });
 }
 

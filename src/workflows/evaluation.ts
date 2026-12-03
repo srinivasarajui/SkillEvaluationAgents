@@ -1,68 +1,58 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep, type WorkflowStepConfig } from "cloudflare:workers";
 import type { Env, EvaluationParams } from "../env";
-import {
-  computeAndStoreScores,
-  finalize,
-  generateAndStoreReport,
-  gradeObjective,
-  gradeOpenAnswer,
-  listUngradedOpenAnswers,
-  resetAiGrades,
-  setStatus,
-} from "../services/evaluation";
+import type { SessionRow } from "../lib/types";
+import { nowIso } from "../lib/util";
+import { generateAndStoreReport, recomputeAndStore } from "../services/results";
+import { gradeOpenItem, listItems, loadCtx, saveGrade } from "../services/session";
 
-const AI_STEP: WorkflowStepConfig = {
-  retries: { limit: 3, delay: "5 seconds", backoff: "exponential" },
-  timeout: "2 minutes",
-};
+const AI_STEP: WorkflowStepConfig = { retries: { limit: 3, delay: "5 seconds", backoff: "exponential" }, timeout: "3 minutes" };
 const DB_STEP: WorkflowStepConfig = { retries: { limit: 3, delay: "1 second", backoff: "linear" }, timeout: "30 seconds" };
-const PARALLEL_GRADING = 4;
 
 /**
- * Durable evaluation pipeline (FR-19). Each step is checkpointed and retried, so a
- * transient Workers AI failure or Worker restart does not lose progress.
+ * Post-session evaluation (FR-30): grade anything still ungraded, compute 0–10
+ * scores, write the report. Each step is checkpointed and retried.
  */
 export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationParams> {
   async run(event: WorkflowEvent<EvaluationParams>, step: WorkflowStep) {
-    const { attemptId, regrade } = event.payload;
+    const { sessionId, regrade } = event.payload;
     const db = this.env.DB;
-
     try {
-      await step.do("prepare", DB_STEP, async () => {
-        await setStatus(db, attemptId, "evaluating");
-        if (regrade) await resetAiGrades(db, attemptId);
-        return true;
+      const pending = await step.do("prepare", DB_STEP, async () => {
+        await db.prepare("UPDATE sessions SET status = 'evaluating', error = NULL WHERE id = ?").bind(sessionId).run();
+        if (regrade) {
+          await db.prepare(
+            "UPDATE session_items SET status = 'answered', score = NULL, feedback = NULL, confidence = NULL, graded_by = NULL WHERE session_id = ? AND graded_by = 'ai'",
+          ).bind(sessionId).run();
+        }
+        const { results } = await db.prepare("SELECT id FROM session_items WHERE session_id = ? AND status = 'answered' ORDER BY seq")
+          .bind(sessionId).all<{ id: string }>();
+        return results.map((r) => r.id);
       });
 
-      const mcqGraded = await step.do("grade-objective", DB_STEP, () => gradeObjective(db, attemptId));
-
-      const pending = await step.do("list-open-answers", DB_STEP, () => listUngradedOpenAnswers(db, attemptId));
-      for (let i = 0; i < pending.length; i += PARALLEL_GRADING) {
-        await Promise.all(
-          pending
-            .slice(i, i + PARALLEL_GRADING)
-            .map((answerId) => step.do(`grade-answer-${answerId}`, AI_STEP, () => gradeOpenAnswer(this.env, answerId))),
-        );
+      for (const itemId of pending) {
+        await step.do(`grade-${itemId}`, AI_STEP, async () => {
+          const session = (await db.prepare("SELECT * FROM sessions WHERE id = ?").bind(sessionId).first<SessionRow>())!;
+          const ctx = await loadCtx(db, session);
+          const items = await listItems(db, sessionId);
+          const item = items.find((i) => i.id === itemId);
+          if (!item || item.status !== "answered") return { skipped: true };
+          const g = await gradeOpenItem(this.env, ctx, item, items, false);
+          await saveGrade(db, itemId, g, "ai");
+          return { score: g.score };
+        });
       }
 
-      const summary = await step.do("compute-scores", DB_STEP, () => computeAndStoreScores(db, attemptId));
-      const report = await step.do("write-report", AI_STEP, () => generateAndStoreReport(this.env, attemptId, summary));
+      const results = await step.do("compute-scores", DB_STEP, () => recomputeAndStore(db, sessionId));
+      const report = await step.do("write-report", AI_STEP, () => generateAndStoreReport(this.env, sessionId));
       await step.do("finalize", DB_STEP, async () => {
-        await finalize(db, attemptId);
+        await db.prepare("UPDATE sessions SET status = 'evaluated', evaluated_at = ?, error = NULL WHERE id = ?").bind(nowIso(), sessionId).run();
         return true;
       });
-
-      return {
-        attemptId,
-        mcqGraded,
-        aiGraded: pending.length,
-        overall: summary.overall,
-        recommendation: report.recommendation,
-      };
+      return { sessionId, graded: pending.length, overall: results.overall, recommendation: report.recommendation };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       await step.do("mark-failed", DB_STEP, async () => {
-        await setStatus(db, attemptId, "failed", message.slice(0, 500));
+        await db.prepare("UPDATE sessions SET status = 'failed', error = ? WHERE id = ?").bind(message.slice(0, 500), sessionId).run();
         return true;
       });
       throw err;

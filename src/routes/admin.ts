@@ -1,450 +1,467 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../env";
-import { generateQuestions } from "../agents/questionGenerator";
-import { AgentError } from "../agents/llm";
-import { computeAndStoreScores, startEvaluation } from "../services/evaluation";
-import type {
-  AnswerRow, AssessmentRow, AssessmentSkillRow, AttemptRow, QuestionRow, SkillRow,
-} from "../lib/types";
+import { generateQuestions } from "../agents/generator";
+import { describeModels } from "../llm/router";
+import { LlmError } from "../llm/types";
+import { questionBody, rowToBody, splitBody } from "../lib/questions";
+import type { ItemRow, QuestionRow, SessionRow, TestRow, TopicRow } from "../lib/types";
 import { addMs, fail, newId, newToken, nowIso, parseJson, safeEqual, sha256Hex } from "../lib/util";
 import {
-  answerOverride, assessmentCreate, assessmentUpdate, body, generateRequest, inviteRequest,
-  questionCreate, questionUpdate, skillCreate, skillUpdate,
+  body, generateRequest, inviteRequest, itemOverride, questionMeta, questionStatusUpdate, testCreate, testUpdate,
+  topicCreate, topicUpdate,
 } from "../lib/validation";
+import { loadReport, recomputeAndStore } from "../services/results";
+import { startEvaluation } from "../services/session";
 
 export const admin = new Hono<AppEnv>();
 
-// ---- Auth: bearer API key (NFR-2) -------------------------------------------------------
+// ---- Auth (NFR-2) ---------------------------------------------------------------------------
 admin.use("*", async (c, next) => {
   const expected = c.env.ADMIN_API_KEY;
-  if (!expected) fail(403, "Admin API is disabled: ADMIN_API_KEY is not configured");
+  if (!expected) fail(503, "Admin API is disabled: ADMIN_API_KEY is not configured");
   const header = c.req.header("Authorization") ?? "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
   if (!token || !safeEqual(token, expected)) fail(401, "Invalid or missing admin API key");
   await next();
 });
 
-// ---- Helpers ------------------------------------------------------------------------------
-const DAY = 86_400_000;
+admin.get("/config/llm", (c) => c.json({ agents: describeModels(c.env), gateway: c.env.AI_GATEWAY_ID ?? null }));
 
-async function getAssessment(db: D1Database, id: string): Promise<AssessmentRow> {
-  const a = await db.prepare("SELECT * FROM assessments WHERE id = ?").bind(id).first<AssessmentRow>();
-  if (!a) fail(404, "Assessment not found");
-  return a;
+// ---- Helpers ----------------------------------------------------------------------------------
+async function getTopic(db: D1Database, id: string): Promise<TopicRow> {
+  const t = await db.prepare("SELECT * FROM topics WHERE id = ?").bind(id).first<TopicRow>();
+  if (!t) fail(404, "Topic not found");
+  return t;
 }
 
-function requireDraft(a: AssessmentRow) {
-  if (a.status !== "draft") fail(409, `Assessment is ${a.status}; only draft assessments can be changed`);
+/** Validates topic/sub-topic pairing for bank questions. */
+async function checkTopicPair(db: D1Database, topicId: string, subtopicId?: string | null) {
+  const topic = await getTopic(db, topicId);
+  if (topic.parent_id) fail(422, "topic_id must be a top-level topic");
+  if (subtopicId) {
+    const sub = await db.prepare("SELECT * FROM topics WHERE id = ?").bind(subtopicId).first<TopicRow>();
+    if (!sub || sub.parent_id !== topicId) fail(422, "subtopic_id must be a sub-topic of topic_id");
+    return { topic, sub };
+  }
+  return { topic, sub: null };
 }
 
-async function assertSkillsExist(db: D1Database, ids: string[]) {
-  const unique = [...new Set(ids)];
-  if (unique.length !== ids.length) fail(422, "skills: duplicate skill_id");
-  const { results } = await db
-    .prepare(`SELECT id FROM skills WHERE id IN (${unique.map(() => "?").join(",")})`)
-    .bind(...unique)
-    .all<{ id: string }>();
-  const found = new Set(results.map((r) => r.id));
-  const missing = unique.filter((id) => !found.has(id));
-  if (missing.length) fail(422, `Unknown skill(s): ${missing.join(", ")}`);
+async function getTest(db: D1Database, id: string): Promise<TestRow> {
+  const t = await db.prepare("SELECT * FROM tests WHERE id = ?").bind(id).first<TestRow>();
+  if (!t) fail(404, "Test not found");
+  return t;
 }
 
-export function presentQuestion(q: QuestionRow) {
-  return { ...q, options: parseJson<string[] | null>(q.options_json, null), options_json: undefined };
-}
+const requireDraft = (t: TestRow) => {
+  if (t.status !== "draft") fail(409, `Test is ${t.status}; only draft tests can be changed`);
+};
 
-async function nextPosition(db: D1Database, assessmentId: string): Promise<number> {
-  const r = await db
-    .prepare("SELECT COALESCE(MAX(position), -1) + 1 AS p FROM questions WHERE assessment_id = ?")
-    .bind(assessmentId)
-    .first<{ p: number }>();
-  return r?.p ?? 0;
-}
-
-function insertQuestion(db: D1Database, assessmentId: string, position: number, source: "manual" | "ai", q: {
-  skill_id: string; type: string; difficulty: number; prompt: string; options?: string[] | null;
-  correct_option?: number | null; rubric?: string; reference_answer?: string; language?: string | null; points?: number;
-}) {
-  const id = newId("q");
-  const isMcq = q.type === "mcq";
+function presentQuestion(q: QuestionRow) {
   return {
-    id,
-    stmt: db
-      .prepare(
-        `INSERT INTO questions (id, assessment_id, skill_id, type, difficulty, prompt, options_json, correct_option,
-           rubric, reference_answer, language, points, position, source)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        id, assessmentId, q.skill_id, q.type, q.difficulty, q.prompt,
-        isMcq ? JSON.stringify(q.options) : null, isMcq ? (q.correct_option ?? null) : null,
-        q.rubric ?? "", q.reference_answer ?? "", q.type === "coding" ? (q.language ?? null) : null,
-        q.points ?? 1, position, source,
-      ),
+    id: q.id, topic_id: q.topic_id, subtopic_id: q.subtopic_id, status: q.status, source: q.source,
+    times_used: q.times_used, created_at: q.created_at, updated_at: q.updated_at, ...rowToBody(q),
   };
 }
 
-// ---- Skills (FR-1, FR-2) ------------------------------------------------------------------
-admin.get("/skills", async (c) => {
-  const { results } = await c.env.DB.prepare("SELECT * FROM skills ORDER BY category, name").all<SkillRow>();
-  return c.json({ skills: results });
+// ---- Topics & sub-topics (FR-1, FR-2) ---------------------------------------------------------
+admin.get("/topics", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `SELECT t.*, (SELECT COUNT(*) FROM questions q WHERE q.topic_id = t.id OR q.subtopic_id = t.id) AS question_count
+     FROM topics t ORDER BY COALESCE(t.parent_id, t.id), t.parent_id IS NOT NULL, t.name`,
+  ).all<TopicRow & { question_count: number }>();
+  const tops = results.filter((t) => !t.parent_id);
+  return c.json({ topics: tops.map((t) => ({ ...t, subtopics: results.filter((s) => s.parent_id === t.id) })) });
 });
 
-admin.post("/skills", async (c) => {
-  const input = await body(c, skillCreate);
-  const exists = await c.env.DB.prepare("SELECT id FROM skills WHERE name = ?").bind(input.name).first();
-  if (exists) fail(409, `Skill "${input.name}" already exists`);
-  const id = newId("sk");
-  await c.env.DB.prepare("INSERT INTO skills (id, name, category, description) VALUES (?, ?, ?, ?)")
-    .bind(id, input.name, input.category, input.description)
-    .run();
-  const skill = await c.env.DB.prepare("SELECT * FROM skills WHERE id = ?").bind(id).first<SkillRow>();
-  return c.json({ skill }, 201);
-});
-
-admin.patch("/skills/:id", async (c) => {
-  const input = await body(c, skillUpdate);
-  const current = await c.env.DB.prepare("SELECT * FROM skills WHERE id = ?").bind(c.req.param("id")).first<SkillRow>();
-  if (!current) fail(404, "Skill not found");
-  const next = { ...current, ...input };
-  if (input.name && input.name.toLowerCase() !== current.name.toLowerCase()) {
-    const clash = await c.env.DB.prepare("SELECT id FROM skills WHERE name = ?").bind(input.name).first();
-    if (clash) fail(409, `Skill "${input.name}" already exists`);
+admin.post("/topics", async (c) => {
+  const input = await body(c, topicCreate);
+  if (input.parent_id) {
+    const parent = await getTopic(c.env.DB, input.parent_id);
+    if (parent.parent_id) fail(422, "Sub-topics cannot have sub-topics (two levels only)");
   }
-  await c.env.DB.prepare("UPDATE skills SET name = ?, category = ?, description = ? WHERE id = ?")
-    .bind(next.name, next.category, next.description, current.id)
-    .run();
-  return c.json({ skill: next });
+  const clash = await c.env.DB.prepare("SELECT id FROM topics WHERE COALESCE(parent_id, '') = ? AND name = ? COLLATE NOCASE")
+    .bind(input.parent_id ?? "", input.name).first();
+  if (clash) fail(409, `"${input.name}" already exists here`);
+  const id = newId(input.parent_id ? "st" : "tp");
+  await c.env.DB.prepare("INSERT INTO topics (id, parent_id, name, description) VALUES (?, ?, ?, ?)")
+    .bind(id, input.parent_id ?? null, input.name, input.description).run();
+  return c.json({ topic: await getTopic(c.env.DB, id) }, 201);
 });
 
-admin.delete("/skills/:id", async (c) => {
-  const id = c.req.param("id");
+admin.patch("/topics/:id", async (c) => {
+  const t = await getTopic(c.env.DB, c.req.param("id"));
+  const input = await body(c, topicUpdate);
+  const n = { ...t, ...input };
+  if (input.name && input.name.toLowerCase() !== t.name.toLowerCase()) {
+    const clash = await c.env.DB.prepare("SELECT id FROM topics WHERE COALESCE(parent_id, '') = ? AND name = ? COLLATE NOCASE")
+      .bind(t.parent_id ?? "", input.name).first();
+    if (clash) fail(409, `"${input.name}" already exists here`);
+  }
+  await c.env.DB.prepare("UPDATE topics SET name = ?, description = ? WHERE id = ?").bind(n.name, n.description, t.id).run();
+  return c.json({ topic: n });
+});
+
+admin.delete("/topics/:id", async (c) => {
+  const t = await getTopic(c.env.DB, c.req.param("id"));
   const used = await c.env.DB.prepare(
-    "SELECT 1 FROM assessment_skills WHERE skill_id = ? UNION SELECT 1 FROM questions WHERE skill_id = ? LIMIT 1",
-  ).bind(id, id).first();
-  if (used) fail(409, "Skill is used by an assessment and cannot be deleted");
-  const res = await c.env.DB.prepare("DELETE FROM skills WHERE id = ?").bind(id).run();
-  if (!res.meta.changes) fail(404, "Skill not found");
+    `SELECT 1 FROM topics WHERE parent_id = ?1
+     UNION SELECT 1 FROM questions WHERE topic_id = ?1 OR subtopic_id = ?1
+     UNION SELECT 1 FROM test_topics WHERE topic_id = ?1 OR subtopic_ids_json LIKE '%"' || ?1 || '"%'
+     UNION SELECT 1 FROM session_items WHERE topic_id = ?1 OR subtopic_id = ?1 LIMIT 1`,
+  ).bind(t.id).first();
+  if (used) fail(409, "Topic has sub-topics or is used by questions, tests or sessions");
+  await c.env.DB.prepare("DELETE FROM topics WHERE id = ?").bind(t.id).run();
   return c.body(null, 204);
 });
 
-// ---- Assessments (FR-3, FR-4, FR-8) -------------------------------------------------------
-admin.get("/assessments", async (c) => {
-  const { results } = await c.env.DB.prepare(
-    `SELECT a.*,
-       (SELECT COUNT(*) FROM questions q WHERE q.assessment_id = a.id) AS question_count,
-       (SELECT COUNT(*) FROM attempts t WHERE t.assessment_id = a.id) AS attempt_count
-     FROM assessments a ORDER BY a.created_at DESC`,
-  ).all();
-  return c.json({ assessments: results });
-});
-
-admin.post("/assessments", async (c) => {
-  const input = await body(c, assessmentCreate);
-  await assertSkillsExist(c.env.DB, input.skills.map((s) => s.skill_id));
-  const id = newId("as");
-  await c.env.DB.batch([
-    c.env.DB.prepare(
-      "INSERT INTO assessments (id, title, description, role, duration_minutes, pass_score) VALUES (?, ?, ?, ?, ?, ?)",
-    ).bind(id, input.title, input.description, input.role, input.duration_minutes, input.pass_score),
-    ...input.skills.map((s) =>
-      c.env.DB.prepare(
-        "INSERT INTO assessment_skills (assessment_id, skill_id, weight, target_difficulty) VALUES (?, ?, ?, ?)",
-      ).bind(id, s.skill_id, s.weight, s.target_difficulty),
-    ),
-  ]);
-  return c.json({ assessment: await assessmentDetail(c.env.DB, id) }, 201);
-});
-
-async function assessmentDetail(db: D1Database, id: string) {
-  const a = await getAssessment(db, id);
-  const [{ results: skills }, { results: questions }] = await Promise.all([
-    db.prepare(
-      `SELECT s.id AS skill_id, s.name, s.category, x.weight, x.target_difficulty
-       FROM assessment_skills x JOIN skills s ON s.id = x.skill_id WHERE x.assessment_id = ? ORDER BY s.name`,
-    ).bind(id).all(),
-    db.prepare("SELECT * FROM questions WHERE assessment_id = ? ORDER BY position, created_at").bind(id).all<QuestionRow>(),
-  ]);
-  return { ...a, skills, questions: questions.map(presentQuestion) };
-}
-
-admin.get("/assessments/:id", async (c) => c.json({ assessment: await assessmentDetail(c.env.DB, c.req.param("id")) }));
-
-admin.patch("/assessments/:id", async (c) => {
-  const a = await getAssessment(c.env.DB, c.req.param("id"));
-  requireDraft(a);
-  const input = await body(c, assessmentUpdate);
-  const n = { ...a, ...input };
-  const stmts = [
-    c.env.DB.prepare(
-      `UPDATE assessments SET title = ?, description = ?, role = ?, duration_minutes = ?, pass_score = ?, updated_at = ?
-       WHERE id = ?`,
-    ).bind(n.title, n.description, n.role, n.duration_minutes, n.pass_score, nowIso(), a.id),
-  ];
-  if (input.skills) {
-    await assertSkillsExist(c.env.DB, input.skills.map((s) => s.skill_id));
-    const keep = new Set(input.skills.map((s) => s.skill_id));
-    const orphan = await c.env.DB.prepare(
-      `SELECT COUNT(*) AS n FROM questions WHERE assessment_id = ? AND skill_id NOT IN (${[...keep].map(() => "?").join(",")})`,
-    ).bind(a.id, ...keep).first<{ n: number }>();
-    if (orphan && orphan.n > 0) fail(409, "Remove questions for a skill before removing the skill from the assessment");
-    stmts.push(
-      c.env.DB.prepare("DELETE FROM assessment_skills WHERE assessment_id = ?").bind(a.id),
-      ...input.skills.map((s) =>
-        c.env.DB.prepare(
-          "INSERT INTO assessment_skills (assessment_id, skill_id, weight, target_difficulty) VALUES (?, ?, ?, ?)",
-        ).bind(a.id, s.skill_id, s.weight, s.target_difficulty),
-      ),
-    );
+// ---- Question bank (FR-3..8) --------------------------------------------------------------------
+admin.get("/questions", async (c) => {
+  const q = c.req.query();
+  const where: string[] = [];
+  const binds: unknown[] = [];
+  for (const [col, val] of [["topic_id", q.topic_id], ["subtopic_id", q.subtopic_id], ["type", q.type], ["status", q.status], ["source", q.source]] as const) {
+    if (val) {
+      where.push(`${col} = ?`);
+      binds.push(val);
+    }
   }
-  await c.env.DB.batch(stmts);
-  return c.json({ assessment: await assessmentDetail(c.env.DB, a.id) });
-});
-
-admin.post("/assessments/:id/publish", async (c) => {
-  const a = await getAssessment(c.env.DB, c.req.param("id"));
-  requireDraft(a);
+  const limit = Math.min(500, Number(q.limit) || 200);
   const { results } = await c.env.DB.prepare(
-    `SELECT s.name, (SELECT COUNT(*) FROM questions q WHERE q.assessment_id = x.assessment_id AND q.skill_id = x.skill_id) AS n
-     FROM assessment_skills x JOIN skills s ON s.id = x.skill_id WHERE x.assessment_id = ?`,
-  ).bind(a.id).all<{ name: string; n: number }>();
-  const empty = results.filter((r) => r.n === 0).map((r) => r.name);
-  if (results.length === 0 || empty.length) {
-    fail(409, `Cannot publish: every target skill needs at least one question (missing: ${empty.join(", ") || "all"})`);
+    `SELECT * FROM questions ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC LIMIT ${limit}`,
+  ).bind(...binds).all<QuestionRow>();
+  return c.json({ questions: results.map(presentQuestion) });
+});
+
+admin.post("/questions", async (c) => {
+  let raw: Record<string, unknown>;
+  try {
+    raw = await c.req.json();
+  } catch {
+    fail(400, "Request body must be valid JSON");
   }
-  await c.env.DB.prepare("UPDATE assessments SET status = 'published', updated_at = ? WHERE id = ?").bind(nowIso(), a.id).run();
-  return c.json({ assessment: await assessmentDetail(c.env.DB, a.id) });
-});
-
-admin.post("/assessments/:id/archive", async (c) => {
-  const a = await getAssessment(c.env.DB, c.req.param("id"));
-  await c.env.DB.prepare("UPDATE assessments SET status = 'archived', updated_at = ? WHERE id = ?").bind(nowIso(), a.id).run();
-  return c.json({ assessment: { ...a, status: "archived" } });
-});
-
-admin.delete("/assessments/:id", async (c) => {
-  const a = await getAssessment(c.env.DB, c.req.param("id"));
-  requireDraft(a);
-  await c.env.DB.prepare("DELETE FROM assessments WHERE id = ?").bind(a.id).run();
-  return c.body(null, 204);
-});
-
-// ---- Questions (FR-5, FR-6, FR-7) ---------------------------------------------------------
-admin.post("/assessments/:id/questions", async (c) => {
-  const a = await getAssessment(c.env.DB, c.req.param("id"));
-  requireDraft(a);
-  const q = await body(c, questionCreate);
-  const linked = await c.env.DB.prepare("SELECT 1 FROM assessment_skills WHERE assessment_id = ? AND skill_id = ?")
-    .bind(a.id, q.skill_id).first();
-  if (!linked) fail(422, "skill_id is not a target skill of this assessment");
-  const { id, stmt } = insertQuestion(c.env.DB, a.id, await nextPosition(c.env.DB, a.id), "manual", q);
-  await stmt.run();
+  const meta = questionMeta.safeParse(raw);
+  const q = questionBody.safeParse(raw);
+  if (!meta.success || !q.success) {
+    const issues = [...(meta.error?.issues ?? []), ...(q.error?.issues ?? [])];
+    fail(422, issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "));
+  }
+  await checkTopicPair(c.env.DB, meta.data.topic_id, meta.data.subtopic_id);
+  const { content, key } = splitBody(q.data);
+  const id = newId("q");
+  await c.env.DB.prepare(
+    `INSERT INTO questions (id, topic_id, subtopic_id, type, difficulty, focus, prompt, content_json, answer_key_json, status, source)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual')`,
+  ).bind(id, meta.data.topic_id, meta.data.subtopic_id ?? null, q.data.type, q.data.difficulty, q.data.focus, q.data.prompt,
+    JSON.stringify(content), JSON.stringify(key), meta.data.status).run();
   const row = await c.env.DB.prepare("SELECT * FROM questions WHERE id = ?").bind(id).first<QuestionRow>();
   return c.json({ question: presentQuestion(row!) }, 201);
 });
 
-admin.post("/assessments/:id/generate-questions", async (c) => {
-  const a = await getAssessment(c.env.DB, c.req.param("id"));
-  requireDraft(a);
+admin.get("/questions/:id", async (c) => {
+  const row = await c.env.DB.prepare("SELECT * FROM questions WHERE id = ?").bind(c.req.param("id")).first<QuestionRow>();
+  if (!row) fail(404, "Question not found");
+  return c.json({ question: presentQuestion(row) });
+});
+
+/** Replace a question's body (type may not change) or just its status. */
+admin.patch("/questions/:id", async (c) => {
+  const row = await c.env.DB.prepare("SELECT * FROM questions WHERE id = ?").bind(c.req.param("id")).first<QuestionRow>();
+  if (!row) fail(404, "Question not found");
+  const raw = (await c.req.json().catch(() => fail(400, "Request body must be valid JSON"))) as Record<string, unknown>;
+  if (Object.keys(raw).length === 1 && "status" in raw) {
+    const s = questionStatusUpdate.safeParse(raw);
+    if (!s.success) fail(422, "status must be draft, active or retired");
+    await c.env.DB.prepare("UPDATE questions SET status = ?, updated_at = ? WHERE id = ?").bind(s.data.status, nowIso(), row.id).run();
+  } else {
+    const q = questionBody.safeParse({ ...rowToBody(row), ...raw, type: row.type });
+    if (!q.success) fail(422, q.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "));
+    const status = raw.status === undefined ? row.status : questionStatusUpdate.parse({ status: raw.status }).status;
+    const { content, key } = splitBody(q.data);
+    await c.env.DB.prepare(
+      `UPDATE questions SET difficulty = ?, focus = ?, prompt = ?, content_json = ?, answer_key_json = ?, status = ?, updated_at = ? WHERE id = ?`,
+    ).bind(q.data.difficulty, q.data.focus, q.data.prompt, JSON.stringify(content), JSON.stringify(key), status, nowIso(), row.id).run();
+  }
+  const updated = await c.env.DB.prepare("SELECT * FROM questions WHERE id = ?").bind(row.id).first<QuestionRow>();
+  return c.json({ question: presentQuestion(updated!) });
+});
+
+admin.delete("/questions/:id", async (c) => {
+  const id = c.req.param("id");
+  const used = await c.env.DB.prepare("SELECT 1 FROM session_items WHERE question_id = ? LIMIT 1").bind(id).first();
+  if (used) fail(409, "Question has been used in sessions; retire it instead");
+  const res = await c.env.DB.prepare("DELETE FROM questions WHERE id = ?").bind(id).run();
+  if (!res.meta.changes) fail(404, "Question not found");
+  return c.body(null, 204);
+});
+
+admin.post("/questions/generate", async (c) => {
   const req = await body(c, generateRequest);
-  const link = await c.env.DB.prepare(
-    `SELECT x.target_difficulty, s.name, s.category, s.description FROM assessment_skills x
-     JOIN skills s ON s.id = x.skill_id WHERE x.assessment_id = ? AND x.skill_id = ?`,
-  ).bind(a.id, req.skill_id).first<AssessmentSkillRow & { name: string; category: string; description: string }>();
-  if (!link) fail(422, "skill_id is not a target skill of this assessment");
-
-  const { results: existing } = await c.env.DB.prepare("SELECT prompt FROM questions WHERE assessment_id = ? AND skill_id = ?")
-    .bind(a.id, req.skill_id).all<{ prompt: string }>();
-  const difficulty = req.difficulty ?? link.target_difficulty;
-
+  const { topic, sub } = await checkTopicPair(c.env.DB, req.topic_id, req.subtopic_id);
+  const { results: existing } = await c.env.DB.prepare(
+    "SELECT prompt FROM questions WHERE topic_id = ? AND type = ? ORDER BY created_at DESC LIMIT 25",
+  ).bind(req.topic_id, req.type).all<{ prompt: string }>();
   let generated;
   try {
     generated = await generateQuestions(c.env, {
-      skill: { name: link.name, category: link.category, description: link.description },
+      topic: { name: topic.name, description: topic.description },
+      subtopic: sub ? { name: sub.name, description: sub.description } : null,
       type: req.type,
-      difficulty,
+      difficulty: req.difficulty,
       count: req.count,
-      role: a.role,
+      focus: req.focus,
       language: req.language,
       avoid: existing.map((e) => e.prompt),
     });
   } catch (e) {
-    if (e instanceof AgentError) fail(502, e.message);
+    if (e instanceof LlmError || e instanceof Error) fail(502, e.message);
     throw e;
   }
-
-  let pos = await nextPosition(c.env.DB, a.id);
-  const inserts = generated.map((g) =>
-    insertQuestion(c.env.DB, a.id, pos++, "ai", { ...g, skill_id: req.skill_id, type: req.type, difficulty, points: req.points ?? (req.type === "mcq" ? 1 : 2) }),
+  const ids: string[] = [];
+  await c.env.DB.batch(
+    generated.map((q) => {
+      const { content, key } = splitBody(q);
+      const id = newId("q");
+      ids.push(id);
+      return c.env.DB.prepare(
+        `INSERT INTO questions (id, topic_id, subtopic_id, type, difficulty, focus, prompt, content_json, answer_key_json, status, source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 'ai')`,
+      ).bind(id, req.topic_id, req.subtopic_id ?? null, q.type, q.difficulty, q.focus, q.prompt, JSON.stringify(content), JSON.stringify(key));
+    }),
   );
-  await c.env.DB.batch(inserts.map((i) => i.stmt));
-  const { results } = await c.env.DB.prepare(
-    `SELECT * FROM questions WHERE id IN (${inserts.map(() => "?").join(",")}) ORDER BY position`,
-  ).bind(...inserts.map((i) => i.id)).all<QuestionRow>();
+  const { results } = await c.env.DB.prepare(`SELECT * FROM questions WHERE id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all<QuestionRow>();
   return c.json({ questions: results.map(presentQuestion) }, 201);
 });
 
-async function getDraftQuestion(db: D1Database, id: string) {
-  const q = await db.prepare("SELECT * FROM questions WHERE id = ?").bind(id).first<QuestionRow>();
-  if (!q) fail(404, "Question not found");
-  requireDraft(await getAssessment(db, q.assessment_id));
-  return q;
+// ---- Tests (FR-9..11) ---------------------------------------------------------------------------
+async function validateTestTopics(db: D1Database, topics: { topic_id: string; subtopic_ids: string[] }[]) {
+  const seen = new Set<string>();
+  for (const t of topics) {
+    if (seen.has(t.topic_id)) fail(422, "topics: duplicate topic_id");
+    seen.add(t.topic_id);
+    const topic = await db.prepare("SELECT * FROM topics WHERE id = ?").bind(t.topic_id).first<TopicRow>();
+    if (!topic || topic.parent_id) fail(422, `Unknown top-level topic: ${t.topic_id}`);
+    if (t.subtopic_ids.length) {
+      const { results } = await db.prepare(
+        `SELECT id FROM topics WHERE parent_id = ? AND id IN (${t.subtopic_ids.map(() => "?").join(",")})`,
+      ).bind(t.topic_id, ...t.subtopic_ids).all<{ id: string }>();
+      if (results.length !== new Set(t.subtopic_ids).size) fail(422, `subtopic_ids must be sub-topics of ${topic.name}`);
+    }
+  }
 }
 
-admin.patch("/questions/:id", async (c) => {
-  const q = await getDraftQuestion(c.env.DB, c.req.param("id"));
-  const input = await body(c, questionUpdate);
-  const options = input.options !== undefined ? input.options : parseJson<string[] | null>(q.options_json, null);
-  const correct = input.correct_option !== undefined ? input.correct_option : q.correct_option;
-  if (q.type === "mcq" && (!options || correct == null || correct >= options.length)) {
-    fail(422, "correct_option must index one of the options");
-  }
-  const n = { ...q, ...input };
-  await c.env.DB.prepare(
-    `UPDATE questions SET difficulty = ?, prompt = ?, options_json = ?, correct_option = ?, rubric = ?,
-       reference_answer = ?, language = ?, points = ?, position = ? WHERE id = ?`,
-  ).bind(
-    n.difficulty, n.prompt, q.type === "mcq" ? JSON.stringify(options) : null, q.type === "mcq" ? correct : null,
-    n.rubric, n.reference_answer, q.type === "coding" ? (n.language ?? null) : null, n.points, n.position, q.id,
-  ).run();
-  const row = await c.env.DB.prepare("SELECT * FROM questions WHERE id = ?").bind(q.id).first<QuestionRow>();
-  return c.json({ question: presentQuestion(row!) });
+const topicStmts = (db: D1Database, testId: string, topics: { topic_id: string; weight: number; subtopic_ids: string[] }[]) =>
+  topics.map((t, i) =>
+    db.prepare("INSERT INTO test_topics (test_id, topic_id, weight, subtopic_ids_json, position) VALUES (?, ?, ?, ?, ?)")
+      .bind(testId, t.topic_id, t.weight, JSON.stringify([...new Set(t.subtopic_ids)]), i),
+  );
+
+async function testDetail(db: D1Database, id: string) {
+  const t = await getTest(db, id);
+  const { results } = await db.prepare(
+    `SELECT tt.topic_id, tp.name, tt.weight, tt.subtopic_ids_json FROM test_topics tt JOIN topics tp ON tp.id = tt.topic_id
+     WHERE tt.test_id = ? ORDER BY tt.position`,
+  ).bind(id).all<{ topic_id: string; name: string; weight: number; subtopic_ids_json: string }>();
+  const { question_types_json, ...rest } = t;
+  return {
+    ...rest,
+    followups_enabled: t.followups_enabled === 1,
+    question_types: parseJson<string[]>(question_types_json, []),
+    topics: results.map(({ subtopic_ids_json, ...r }) => ({ ...r, subtopic_ids: parseJson<string[]>(subtopic_ids_json, []) })),
+  };
+}
+
+admin.get("/tests", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `SELECT t.id, t.title, t.purpose, t.duration_minutes, t.status, t.created_at,
+       (SELECT COUNT(*) FROM sessions s WHERE s.test_id = t.id) AS session_count
+     FROM tests t ORDER BY t.created_at DESC`,
+  ).all();
+  return c.json({ tests: results });
 });
 
-admin.delete("/questions/:id", async (c) => {
-  const q = await getDraftQuestion(c.env.DB, c.req.param("id"));
-  await c.env.DB.prepare("DELETE FROM questions WHERE id = ?").bind(q.id).run();
+admin.post("/tests", async (c) => {
+  const input = await body(c, testCreate);
+  await validateTestTopics(c.env.DB, input.topics);
+  const id = newId("ts");
+  const visibility = input.report_visibility ?? (input.purpose === "internal" ? "candidate_full" : "evaluator");
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `INSERT INTO tests (id, title, description, purpose, duration_minutes, start_difficulty, max_questions, question_types_json,
+         source_mode, followups_enabled, max_followups, report_visibility)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(id, input.title, input.description, input.purpose, input.duration_minutes, input.start_difficulty, input.max_questions,
+      JSON.stringify([...new Set(input.question_types)]), input.source_mode, input.followups_enabled ? 1 : 0, input.max_followups, visibility),
+    ...topicStmts(c.env.DB, id, input.topics),
+  ]);
+  return c.json({ test: await testDetail(c.env.DB, id) }, 201);
+});
+
+admin.get("/tests/:id", async (c) => c.json({ test: await testDetail(c.env.DB, c.req.param("id")) }));
+
+admin.patch("/tests/:id", async (c) => {
+  const t = await getTest(c.env.DB, c.req.param("id"));
+  requireDraft(t);
+  const input = await body(c, testUpdate);
+  if (input.topics) await validateTestTopics(c.env.DB, input.topics);
+  const n = {
+    ...t,
+    ...input,
+    question_types_json: input.question_types ? JSON.stringify([...new Set(input.question_types)]) : t.question_types_json,
+    followups_enabled: input.followups_enabled === undefined ? t.followups_enabled : input.followups_enabled ? 1 : 0,
+    report_visibility: input.report_visibility ?? t.report_visibility,
+  };
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `UPDATE tests SET title = ?, description = ?, purpose = ?, duration_minutes = ?, start_difficulty = ?, max_questions = ?,
+         question_types_json = ?, source_mode = ?, followups_enabled = ?, max_followups = ?, report_visibility = ?, updated_at = ?
+       WHERE id = ?`,
+    ).bind(n.title, n.description, n.purpose, n.duration_minutes, n.start_difficulty, n.max_questions, n.question_types_json,
+      n.source_mode, n.followups_enabled, n.max_followups, n.report_visibility, nowIso(), t.id),
+    ...(input.topics
+      ? [c.env.DB.prepare("DELETE FROM test_topics WHERE test_id = ?").bind(t.id), ...topicStmts(c.env.DB, t.id, input.topics)]
+      : []),
+  ]);
+  return c.json({ test: await testDetail(c.env.DB, t.id) });
+});
+
+admin.post("/tests/:id/publish", async (c) => {
+  const t = await getTest(c.env.DB, c.req.param("id"));
+  requireDraft(t);
+  if (t.source_mode === "bank_only") {
+    const { results } = await c.env.DB.prepare(
+      `SELECT tp.name, (SELECT COUNT(*) FROM questions q WHERE q.topic_id = tt.topic_id AND q.status = 'active') AS n
+       FROM test_topics tt JOIN topics tp ON tp.id = tt.topic_id WHERE tt.test_id = ?`,
+    ).bind(t.id).all<{ name: string; n: number }>();
+    const empty = results.filter((r) => r.n === 0).map((r) => r.name);
+    if (empty.length) fail(409, `Bank-only test needs active bank questions for every topic (missing: ${empty.join(", ")})`);
+  }
+  await c.env.DB.prepare("UPDATE tests SET status = 'published', updated_at = ? WHERE id = ?").bind(nowIso(), t.id).run();
+  return c.json({ test: await testDetail(c.env.DB, t.id) });
+});
+
+admin.post("/tests/:id/archive", async (c) => {
+  const t = await getTest(c.env.DB, c.req.param("id"));
+  await c.env.DB.prepare("UPDATE tests SET status = 'archived', updated_at = ? WHERE id = ?").bind(nowIso(), t.id).run();
+  return c.json({ test: await testDetail(c.env.DB, t.id) });
+});
+
+admin.delete("/tests/:id", async (c) => {
+  const t = await getTest(c.env.DB, c.req.param("id"));
+  requireDraft(t);
+  await c.env.DB.prepare("DELETE FROM tests WHERE id = ?").bind(t.id).run();
   return c.body(null, 204);
 });
 
-// ---- Invitations & attempts (FR-9 .. FR-11) ---------------------------------------------
-admin.post("/assessments/:id/invitations", async (c) => {
-  const a = await getAssessment(c.env.DB, c.req.param("id"));
-  if (a.status !== "published") fail(409, "Only published assessments can receive invitations");
+// ---- Invitations & sessions (FR-12, FR-13) ---------------------------------------------------------
+admin.post("/tests/:id/invitations", async (c) => {
+  const t = await getTest(c.env.DB, c.req.param("id"));
+  if (t.status !== "published") fail(409, "Only published tests accept invitations");
   const input = await body(c, inviteRequest);
-
   await c.env.DB.prepare(
-    `INSERT INTO candidates (id, name, email) VALUES (?, ?, ?)
-     ON CONFLICT(email) DO UPDATE SET name = excluded.name`,
-  ).bind(newId("cd"), input.name, input.email).run();
-  const candidate = await c.env.DB.prepare("SELECT id, name, email FROM candidates WHERE email = ?")
-    .bind(input.email).first<{ id: string; name: string; email: string }>();
+    `INSERT INTO people (id, name, email, kind) VALUES (?, ?, ?, ?)
+     ON CONFLICT(email) DO UPDATE SET name = excluded.name, kind = excluded.kind`,
+  ).bind(newId("pp"), input.name, input.email, input.kind).run();
+  const person = await c.env.DB.prepare("SELECT id, name, email, kind FROM people WHERE email = ?").bind(input.email)
+    .first<{ id: string; name: string; email: string; kind: string }>();
 
   const token = newToken();
-  const attemptId = newId("at");
-  const ttlDays = input.expires_in_days ?? (Number(c.env.INVITE_TTL_DAYS) || 7);
-  const expires = addMs(nowIso(), ttlDays * DAY);
-  await c.env.DB.prepare(
-    "INSERT INTO attempts (id, assessment_id, candidate_id, token_hash, invite_expires_at) VALUES (?, ?, ?, ?, ?)",
-  ).bind(attemptId, a.id, candidate!.id, await sha256Hex(token), expires).run();
-
-  const origin = new URL(c.req.url).origin;
+  const sessionId = newId("ss");
+  const days = input.expires_in_days ?? (Number(c.env.INVITE_TTL_DAYS) || 7);
+  const expires = addMs(nowIso(), days * 86_400_000);
+  await c.env.DB.prepare("INSERT INTO sessions (id, test_id, person_id, token_hash, invite_expires_at) VALUES (?, ?, ?, ?, ?)")
+    .bind(sessionId, t.id, person!.id, await sha256Hex(token), expires).run();
   return c.json(
     {
-      attempt_id: attemptId,
-      candidate,
+      session_id: sessionId,
+      person,
       invite_expires_at: expires,
-      // The raw token is only ever returned here; only its hash is stored (FR-10).
-      token,
-      url: `${origin}/take.html#${token}`,
+      token, // returned once; only its hash is stored
+      url: `${new URL(c.req.url).origin}/take.html#${token}`,
     },
     201,
   );
 });
 
-admin.get("/assessments/:id/attempts", async (c) => {
-  const a = await getAssessment(c.env.DB, c.req.param("id"));
+admin.get("/tests/:id/sessions", async (c) => {
+  const t = await getTest(c.env.DB, c.req.param("id"));
   const { results } = await c.env.DB.prepare(
-    `SELECT t.id, t.status, t.invite_expires_at, t.started_at, t.submitted_at, t.evaluated_at, t.overall_score, t.passed,
-       t.error, t.created_at, c.name AS candidate_name, c.email AS candidate_email, r.recommendation
-     FROM attempts t JOIN candidates c ON c.id = t.candidate_id LEFT JOIN reports r ON r.attempt_id = t.id
-     WHERE t.assessment_id = ? ORDER BY t.created_at DESC`,
-  ).bind(a.id).all();
-  return c.json({ attempts: results });
+    `SELECT s.id, s.status, s.invite_expires_at, s.started_at, s.ended_at, s.end_reason, s.overall_score, s.error, s.created_at,
+       p.name AS person_name, p.email AS person_email, p.kind AS person_kind, r.recommendation,
+       (SELECT COUNT(*) FROM session_items i WHERE i.session_id = s.id AND i.parent_item_id IS NULL AND i.status != 'skipped') AS questions
+     FROM sessions s JOIN people p ON p.id = s.person_id LEFT JOIN reports r ON r.session_id = s.id
+     WHERE s.test_id = ? ORDER BY s.created_at DESC`,
+  ).bind(t.id).all();
+  return c.json({ sessions: results });
 });
 
-async function getAttempt(db: D1Database, id: string): Promise<AttemptRow> {
-  const t = await db.prepare("SELECT * FROM attempts WHERE id = ?").bind(id).first<AttemptRow>();
-  if (!t) fail(404, "Attempt not found");
-  return t;
+async function getSession(db: D1Database, id: string): Promise<SessionRow> {
+  const s = await db.prepare("SELECT * FROM sessions WHERE id = ?").bind(id).first<SessionRow>();
+  if (!s) fail(404, "Session not found");
+  return s;
 }
 
-admin.get("/attempts/:id", async (c) => {
+admin.get("/sessions/:id", async (c) => {
   const db = c.env.DB;
-  const t = await getAttempt(db, c.req.param("id"));
-  const [candidate, assessment, skills, questions, answers, events, report] = await Promise.all([
-    db.prepare("SELECT id, name, email FROM candidates WHERE id = ?").bind(t.candidate_id).first(),
-    getAssessment(db, t.assessment_id),
-    db.prepare(
-      `SELECT r.skill_id, s.name, r.score, r.level, x.weight FROM skill_results r JOIN skills s ON s.id = r.skill_id
-       LEFT JOIN assessment_skills x ON x.assessment_id = ? AND x.skill_id = r.skill_id
-       WHERE r.attempt_id = ? ORDER BY s.name`,
-    ).bind(t.assessment_id, t.id).all(),
-    db.prepare(
-      `SELECT q.*, s.name AS skill_name FROM questions q JOIN skills s ON s.id = q.skill_id
-       WHERE q.assessment_id = ? ORDER BY q.position, q.created_at`,
-    ).bind(t.assessment_id).all<QuestionRow & { skill_name: string }>(),
-    db.prepare("SELECT * FROM answers WHERE attempt_id = ?").bind(t.id).all<AnswerRow>(),
-    db.prepare("SELECT type, detail, occurred_at FROM attempt_events WHERE attempt_id = ? ORDER BY id").bind(t.id).all(),
-    db.prepare("SELECT * FROM reports WHERE attempt_id = ?").bind(t.id).first<{
-      summary: string; strengths_json: string; gaps_json: string; recommendation: string; generated_at: string;
-    }>(),
+  const s = await getSession(db, c.req.param("id"));
+  const test = await getTest(db, s.test_id);
+  const [person, items, events, report, topics] = await Promise.all([
+    db.prepare("SELECT id, name, email, kind FROM people WHERE id = ?").bind(s.person_id).first(),
+    db.prepare("SELECT * FROM session_items WHERE session_id = ? ORDER BY seq").bind(s.id).all<ItemRow>(),
+    db.prepare("SELECT type, detail, occurred_at FROM session_events WHERE session_id = ? ORDER BY id").bind(s.id).all(),
+    loadReport(db, s, test),
+    db.prepare("SELECT id, name FROM topics").all<{ id: string; name: string }>(),
   ]);
-  const byQ = new Map(answers.results.map((a) => [a.question_id, a]));
-  const { token_hash: _omit, ...attempt } = t;
+  const names = new Map(topics.results.map((t) => [t.id, t.name]));
+  const { token_hash: _omit, ...session } = s;
   return c.json({
-    attempt,
-    candidate,
-    assessment: { id: assessment.id, title: assessment.title, role: assessment.role, pass_score: assessment.pass_score },
-    skills: skills.results,
-    items: questions.results.map((q) => ({ question: presentQuestion(q), answer: byQ.get(q.id) ?? null })),
+    session,
+    person,
+    test: { id: test.id, title: test.title, purpose: test.purpose, duration_minutes: test.duration_minutes },
+    ...report,
+    items: items.results.map((i) => ({
+      id: i.id, seq: i.seq, parent_item_id: i.parent_item_id, question_id: i.question_id,
+      topic: names.get(i.topic_id) ?? i.topic_id, subtopic: i.subtopic_id ? names.get(i.subtopic_id) ?? null : null,
+      type: i.type, difficulty: i.difficulty, focus: i.focus, prompt: i.prompt, status: i.status,
+      content: parseJson(i.content_json, {}), answer_key: parseJson(i.answer_key_json, {}), response: parseJson(i.response_json, null),
+      score: i.score, feedback: i.feedback, confidence: i.confidence, graded_by: i.graded_by,
+      presented_at: i.presented_at, answered_at: i.answered_at,
+    })),
     events: events.results,
-    report: report
-      ? {
-          summary: report.summary,
-          strengths: parseJson<string[]>(report.strengths_json, []),
-          gaps: parseJson<string[]>(report.gaps_json, []),
-          recommendation: report.recommendation,
-          generated_at: report.generated_at,
-        }
-      : null,
   });
 });
 
-admin.post("/attempts/:id/revoke", async (c) => {
-  const t = await getAttempt(c.env.DB, c.req.param("id"));
-  if (t.status !== "invited") fail(409, `Only unstarted invitations can be revoked (status: ${t.status})`);
-  await c.env.DB.prepare("UPDATE attempts SET status = 'revoked' WHERE id = ?").bind(t.id).run();
-  return c.json({ attempt_id: t.id, status: "revoked" });
+admin.post("/sessions/:id/revoke", async (c) => {
+  const s = await getSession(c.env.DB, c.req.param("id"));
+  if (s.status !== "invited") fail(409, `Only unused invitations can be revoked (status: ${s.status})`);
+  await c.env.DB.prepare("UPDATE sessions SET status = 'revoked' WHERE id = ? AND status = 'invited'").bind(s.id).run();
+  return c.json({ session_id: s.id, status: "revoked" });
 });
 
-admin.post("/attempts/:id/reevaluate", async (c) => {
-  const t = await getAttempt(c.env.DB, c.req.param("id"));
-  if (!["submitted", "evaluated", "failed"].includes(t.status)) {
-    fail(409, `Attempt cannot be re-evaluated in status ${t.status}`);
-  }
-  const regrade = c.req.query("regrade") === "true";
-  const workflowId = await startEvaluation(c.env, t.id, regrade);
-  return c.json({ attempt_id: t.id, status: "evaluating", workflow_id: workflowId }, 202);
+admin.post("/sessions/:id/reevaluate", async (c) => {
+  const s = await getSession(c.env.DB, c.req.param("id"));
+  if (!["completed", "evaluated", "failed"].includes(s.status)) fail(409, `Session cannot be re-evaluated in status ${s.status}`);
+  const workflowId = await startEvaluation(c.env, s.id, c.req.query("regrade") === "true");
+  return c.json({ session_id: s.id, status: "evaluating", workflow_id: workflowId }, 202);
 });
 
-admin.get("/attempts/:id/workflow", async (c) => {
-  const t = await getAttempt(c.env.DB, c.req.param("id"));
-  if (!t.workflow_id) fail(404, "No evaluation has been started for this attempt");
-  const instance = await c.env.EVALUATION_WORKFLOW.get(t.workflow_id);
-  return c.json({ workflow_id: t.workflow_id, ...(await instance.status()) });
+admin.get("/sessions/:id/workflow", async (c) => {
+  const s = await getSession(c.env.DB, c.req.param("id"));
+  if (!s.workflow_id) fail(404, "No evaluation has run for this session");
+  const instance = await c.env.EVALUATION_WORKFLOW.get(s.workflow_id);
+  return c.json({ workflow_id: s.workflow_id, ...(await instance.status()) });
 });
 
-// ---- Human override (FR-23) -----------------------------------------------------------------
-admin.patch("/answers/:id", async (c) => {
-  const input = await body(c, answerOverride);
-  const ans = await c.env.DB.prepare("SELECT * FROM answers WHERE id = ?").bind(c.req.param("id")).first<AnswerRow>();
-  if (!ans) fail(404, "Answer not found");
-  const t = await getAttempt(c.env.DB, ans.attempt_id);
-  if (!["evaluated", "failed", "submitted"].includes(t.status)) fail(409, `Cannot override while attempt is ${t.status}`);
+// ---- Human override (FR-31) ----------------------------------------------------------------------------
+admin.patch("/items/:id", async (c) => {
+  const input = await body(c, itemOverride);
+  const item = await c.env.DB.prepare("SELECT * FROM session_items WHERE id = ?").bind(c.req.param("id")).first<ItemRow>();
+  if (!item) fail(404, "Item not found");
+  if (item.status === "presented" || item.status === "skipped") fail(409, "Only answered items can be graded");
+  const s = await getSession(c.env.DB, item.session_id);
+  if (!["completed", "evaluated", "failed"].includes(s.status)) fail(409, `Cannot override while the session is ${s.status}`);
   await c.env.DB.prepare(
-    `UPDATE answers SET score = ?, feedback = ?, confidence = 1, evaluated_by = 'human', evaluated_at = ? WHERE id = ?`,
-  ).bind(input.score, input.feedback ?? ans.feedback ?? "Score set by reviewer.", nowIso(), ans.id).run();
-  const summary = await computeAndStoreScores(c.env.DB, t.id);
-  return c.json({ answer_id: ans.id, overall_score: summary.overall, skills: summary.skills });
+    "UPDATE session_items SET status = 'graded', score = ?, feedback = ?, confidence = 1, graded_by = 'human', graded_at = ? WHERE id = ?",
+  ).bind(input.score, input.feedback ?? item.feedback ?? "Score set by evaluator.", nowIso(), item.id).run();
+  const r = await recomputeAndStore(c.env.DB, s.id);
+  return c.json({ item_id: item.id, overall_score: r.overall, topics: r.topics });
 });
