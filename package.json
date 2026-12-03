@@ -6,10 +6,10 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
+    "dev:offline": "wrangler dev --local",
     "deploy": "wrangler deploy",
     "db:migrate:local": "wrangler d1 migrations apply skill-eval-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply skill-eval-db --remote",
-    "db:seed:local": "wrangler d1 execute skill-eval-db --local --file=./seed/seed.sql",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "cf-typegen": "wrangler types"
