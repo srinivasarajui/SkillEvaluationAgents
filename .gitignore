@@ -4,3 +4,8 @@ node_modules/
 dist/
 coverage/
 *.log
+
+# Impeccable / Claude Code: machine-local files
+.claude/settings.local.json
+.impeccable/config.local.json
+.impeccable/hook.cache.json
