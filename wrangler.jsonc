@@ -1,0 +1,45 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "skill-evaluation-agents",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-15",
+  "observability": { "enabled": true },
+
+  // Static UI (admin console + candidate test page). API routes hit the Worker first.
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+
+  // Relational data. Create with: npx wrangler d1 create skill-eval-db
+  // then paste the returned database_id below.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "skill-eval-db",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  // LLM for the question generator, answer evaluator and report writer agents.
+  "ai": { "binding": "AI" },
+
+  // Durable, retried evaluation pipeline that runs after a candidate submits.
+  "workflows": [
+    {
+      "name": "skill-evaluation-workflow",
+      "binding": "EVALUATION_WORKFLOW",
+      "class_name": "EvaluationWorkflow"
+    }
+  ],
+
+  "vars": {
+    "AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    // "live" uses Workers AI; "mock" returns deterministic fake output (offline dev/tests).
+    "AI_MODE": "live",
+    "INVITE_TTL_DAYS": "7"
+  }
+  // Secret: npx wrangler secret put ADMIN_API_KEY   (locally: put it in .dev.vars)
+}
