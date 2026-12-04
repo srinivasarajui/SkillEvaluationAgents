@@ -13,6 +13,7 @@ import { proctoring } from "./routes/proctoring";
 import { scope } from "./routes/scope";
 import { session } from "./routes/session";
 import { closeExpiredSessions } from "./services/session";
+import { runSteward, STEWARD_CRON } from "./services/steward";
 
 export { EvaluationWorkflow } from "./workflows/evaluation";
 export { BankBuildWorkflow } from "./workflows/bankBuild";
@@ -60,7 +61,9 @@ app.onError((err, c) => {
 export default {
   fetch: app.fetch,
   /** Cron: close sessions whose time ran out and expire stale invitations (NFR-5). */
-  async scheduled(_controller, env, ctx) {
+  async scheduled(controller, env, ctx) {
     ctx.waitUntil(closeExpiredSessions(env).then((n) => n && console.log(`closed ${n} expired session(s)`)));
+    // Weekly Bank Steward run: statistics and proposals for staff to review.
+    if (controller.cron === STEWARD_CRON) ctx.waitUntil(runSteward(env, "cron").then((r) => console.log(`steward: ${r.created} proposal(s)`)));
   },
 } satisfies ExportedHandler<Env>;

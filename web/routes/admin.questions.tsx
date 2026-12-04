@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { MoreHorizontal, Plus, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -11,10 +11,12 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useBulkReview } from "@/features/bank/drafts-panel";
 import { GenerateDialog } from "@/features/questions/generate-dialog";
 import { QuestionDialog } from "@/features/questions/question-dialog";
 import { RecheckScopeButton } from "@/features/scope/recheck-button";
@@ -38,10 +40,10 @@ function QuestionsPage() {
   usePageTitle("Question bank");
   const { me } = Route.useRouteContext();
   if (!can(me, "questions.manage")) return <NoAccess what="the question bank" />;
-  return <Bank />;
+  return <Bank canReview={can(me, "questions.review")} />;
 }
 
-function Bank() {
+function Bank({ canReview }: { canReview: boolean }) {
   const filters = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const topics = useQuery(topicsQuery);
@@ -49,12 +51,17 @@ function Bank() {
   const [dialog, setDialog] = useState<{ kind: "new" } | { kind: "edit"; q: Question } | { kind: "generate" } | null>(null);
   const [deleting, setDeleting] = useState<Question | null>(null);
   const queryClient = useQueryClient();
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [level, setLevel] = useState("");
+  const bulk = useBulkReview(() => setSelected(new Set()));
   const tree = topics.data?.topics ?? [];
   const names = new Map(tree.flatMap((t) => [[t.id, t.name] as const, ...t.subtopics.map((s) => [s.id, s.name] as const)]));
   const subtopics = tree.find((t) => t.id === filters.topic_id)?.subtopics ?? [];
 
-  const setFilter = (patch: Partial<z.infer<typeof search>>) =>
-    navigate({ search: (prev) => Object.fromEntries(Object.entries({ ...prev, ...patch }).filter(([, v]) => v)) as z.infer<typeof search>, replace: true });
+  const setFilter = (patch: Partial<z.infer<typeof search>>) => {
+    setSelected(new Set());
+    return navigate({ search: (prev) => Object.fromEntries(Object.entries({ ...prev, ...patch }).filter(([, v]) => v)) as z.infer<typeof search>, replace: true });
+  };
 
   const setStatus = useMutation({
     mutationFn: ({ id, status }: { id: string; status: "draft" | "active" | "retired" }) => unwrap(api.admin.questions[":id"].$patch({ param: { id }, json: { status } })),
@@ -150,6 +157,46 @@ function Bank() {
         </div>
       </section>
 
+      {!noTopics && (
+        <div role="toolbar" aria-label="Bulk actions" className="mb-3 flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 p-2">
+          <span className="px-1 text-sm text-muted-foreground" aria-live="polite">
+            {selected.size ? `${selected.size} selected` : "Select questions to act on several at once"}
+          </span>
+          {canReview && (
+            <>
+              <Button size="sm" disabled={!selected.size || bulk.isPending} onClick={() => bulk.mutate({ action: "approve", ids: [...selected] })}>
+                Approve
+              </Button>
+              <Button size="sm" variant="outline" disabled={!selected.size || bulk.isPending} onClick={() => bulk.mutate({ action: "reject", ids: [...selected] })}>
+                Reject drafts
+              </Button>
+            </>
+          )}
+          <Button size="sm" variant="outline" disabled={!selected.size || bulk.isPending} onClick={() => bulk.mutate({ action: "retire", ids: [...selected] })}>
+            Retire
+          </Button>
+          <Button size="sm" variant="outline" disabled={!selected.size || bulk.isPending} onClick={() => bulk.mutate({ action: "to_draft", ids: [...selected] })}>
+            Move to drafts
+          </Button>
+          <div className="flex items-center gap-1">
+            <Label htmlFor="q-setlevel" className="sr-only">New level for selected drafts</Label>
+            <NativeSelect id="q-setlevel" className="w-32" value={level} onChange={(e) => setLevel(e.target.value)}>
+              <option value="">Set level…</option>
+              {[1, 2, 3, 4, 5].map((l) => (
+                <option key={l} value={String(l)}>
+                  Level {l}
+                </option>
+              ))}
+            </NativeSelect>
+            <Button size="sm" variant="outline" disabled={!selected.size || !level || bulk.isPending} onClick={() => bulk.mutate({ action: "set_level", ids: [...selected], difficulty: Number(level) })}>
+              Apply
+            </Button>
+          </div>
+          <Link to="/admin/bank" search={{ tab: "drafts" }} className="ml-auto px-1 text-sm underline-offset-4 hover:underline">
+            Review drafts with their checks
+          </Link>
+        </div>
+      )}
       {noTopics ? (
         <EmptyState title="Add topics first">Questions belong to a topic. Create one on the Topics page.</EmptyState>
       ) : questions.isPending || topics.isPending ? (
@@ -174,6 +221,13 @@ function Bank() {
           <caption className="sr-only">Questions ({questions.data.questions.length})</caption>
           <TableHeader>
             <TableRow>
+              <TableHead className="w-8">
+                <Checkbox
+                  aria-label="Select all shown"
+                  checked={questions.data.questions.length > 0 && questions.data.questions.every((q) => selected.has(q.id))}
+                  onCheckedChange={(c) => setSelected(c === true ? new Set(questions.data.questions.map((q) => q.id)) : new Set())}
+                />
+              </TableHead>
               <TableHead className="w-[45%]">Question</TableHead>
               <TableHead>Topic</TableHead>
               <TableHead>Type</TableHead>
@@ -186,7 +240,21 @@ function Bank() {
           </TableHeader>
           <TableBody>
             {questions.data.questions.map((q) => (
-              <TableRow key={q.id}>
+              <TableRow key={q.id} data-state={selected.has(q.id) ? "selected" : undefined}>
+                <TableCell>
+                  <Checkbox
+                    aria-label={`Select: ${String(q.prompt).slice(0, 60)}`}
+                    checked={selected.has(q.id)}
+                    onCheckedChange={(c) =>
+                      setSelected((prev) => {
+                        const next = new Set(prev);
+                        if (c === true) next.add(q.id);
+                        else next.delete(q.id);
+                        return next;
+                      })
+                    }
+                  />
+                </TableCell>
                 <TableCell className="max-w-0 whitespace-normal">
                   <button type="button" className="line-clamp-2 text-left font-medium underline-offset-4 hover:underline" onClick={() => setDialog({ kind: "edit", q })}>
                     {String(q.prompt)}
