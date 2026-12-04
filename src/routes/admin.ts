@@ -16,6 +16,7 @@ import {
 import { loadReport, recomputeAndStore } from "../services/results";
 import { startEvaluation } from "../services/session";
 import { access, ensureParticipantAccount, hasPendingStaffInvitation, PENDING_STAFF, type PersonRow } from "./access";
+import { groups, personTeamId, setPersonTeam } from "./groups";
 
 // ---- Helpers ----------------------------------------------------------------------------------
 async function getTopic(db: D1Database, id: string): Promise<TopicRow> {
@@ -102,6 +103,51 @@ async function testDetail(db: D1Database, id: string) {
     followups_enabled: t.followups_enabled === 1,
     question_types: parseJson<string[]>(question_types_json, []),
     topics: topics.map((x) => ({ ...x, subtopics: x.subtopic_ids.map((id) => ({ id, name: names.get(id) ?? id })) })),
+  };
+}
+
+async function checkCohort(db: D1Database, id: string | null | undefined) {
+  if (id && !(await db.prepare("SELECT 1 FROM cohorts WHERE id = ?").bind(id).first())) fail(422, "cohort_id must be an existing cohort");
+}
+
+interface CalibrationRow {
+  seq: number;
+  item_id: string | null;
+  source: "random" | "engine" | "agent";
+  rec_json: string | null;
+  target_json: string;
+  surprise: "harder" | "easier" | null;
+  reason: string | null;
+  fallback_reason: string | null;
+  violations_json: string | null;
+  served_question_id: string | null;
+  served_difficulty: number | null;
+  served_tier: string | null;
+  model: string | null;
+  latency_ms: number | null;
+  created_at: string;
+}
+
+/**
+ * Exposure of the questions this session served, in the test's window (FR-58): to everyone, to the
+ * session's cohort and team, and whether each was over the soft cap for those groups.
+ */
+async function sessionExposure(db: D1Database, s: SessionRow, test: TestRow) {
+  const since = new Date(Date.now() - test.exposure_window_days * 86_400_000).toISOString();
+  const { results } = await db.prepare(
+    `SELECT e.question_id, e.item_id,
+       (SELECT COUNT(*) FROM exposures x WHERE x.question_id = e.question_id AND x.exposed_at >= ?2) AS all_window,
+       (SELECT COUNT(*) FROM exposures x WHERE x.question_id = e.question_id AND x.exposed_at >= ?2 AND x.cohort_id = ?3) AS cohort_window,
+       (SELECT COUNT(*) FROM exposures x WHERE x.question_id = e.question_id AND x.exposed_at >= ?2 AND x.team_id = ?4) AS team_window,
+       (SELECT COUNT(*) FROM exposures x WHERE x.question_id = e.question_id) AS all_time
+     FROM exposures e WHERE e.session_id = ?1 ORDER BY e.id`,
+  ).bind(s.id, since, s.cohort_id, s.team_id).all<{
+    question_id: string; item_id: string | null; all_window: number; cohort_window: number; team_window: number; all_time: number;
+  }>();
+  return {
+    window_days: test.exposure_window_days,
+    soft_cap: test.exposure_soft_cap,
+    questions: results.map((r) => ({ ...r, over_cap: r.cohort_window > test.exposure_soft_cap || r.team_window > test.exposure_soft_cap })),
   };
 }
 
@@ -402,15 +448,18 @@ const content = new Hono<AppEnv>()
   .post("/tests", requirePermission("tests.manage"), json(testCreate), async (c) => {
     const input = c.req.valid("json");
     await validateTestTopics(c.env.DB, input.topics);
+    await checkCohort(c.env.DB, input.default_cohort_id);
     const id = newId("ts");
     const visibility = input.report_visibility ?? (input.purpose === "internal" ? "candidate_full" : "evaluator");
     await c.env.DB.batch([
       c.env.DB.prepare(
         `INSERT INTO tests (id, title, description, purpose, duration_minutes, start_difficulty, max_questions, question_types_json,
-           source_mode, followups_enabled, max_followups, report_visibility)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           source_mode, followups_enabled, max_followups, report_visibility, surprise_rate, agent_runtime, default_cohort_id,
+           exposure_window_days, exposure_soft_cap)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(id, input.title, input.description, input.purpose, input.duration_minutes, input.start_difficulty, input.max_questions,
-        JSON.stringify([...new Set(input.question_types)]), input.source_mode, input.followups_enabled ? 1 : 0, input.max_followups, visibility),
+        JSON.stringify([...new Set(input.question_types)]), input.source_mode, input.followups_enabled ? 1 : 0, input.max_followups, visibility,
+        input.surprise_rate, input.agent_runtime, input.default_cohort_id, input.exposure_window_days, input.exposure_soft_cap),
       ...topicStmts(c.env.DB, id, input.topics),
     ]);
     return c.json({ test: await testDetail(c.env.DB, id) }, 201);
@@ -424,6 +473,7 @@ const content = new Hono<AppEnv>()
     requireDraft(t);
     const input = c.req.valid("json");
     if (input.topics) await validateTestTopics(c.env.DB, input.topics);
+    if (input.default_cohort_id) await checkCohort(c.env.DB, input.default_cohort_id);
     const n = {
       ...t,
       ...input,
@@ -434,10 +484,12 @@ const content = new Hono<AppEnv>()
     await c.env.DB.batch([
       c.env.DB.prepare(
         `UPDATE tests SET title = ?, description = ?, purpose = ?, duration_minutes = ?, start_difficulty = ?, max_questions = ?,
-           question_types_json = ?, source_mode = ?, followups_enabled = ?, max_followups = ?, report_visibility = ?, updated_at = ?
+           question_types_json = ?, source_mode = ?, followups_enabled = ?, max_followups = ?, report_visibility = ?,
+           surprise_rate = ?, agent_runtime = ?, default_cohort_id = ?, exposure_window_days = ?, exposure_soft_cap = ?, updated_at = ?
          WHERE id = ?`,
       ).bind(n.title, n.description, n.purpose, n.duration_minutes, n.start_difficulty, n.max_questions, n.question_types_json,
-        n.source_mode, n.followups_enabled, n.max_followups, n.report_visibility, nowIso(), t.id),
+        n.source_mode, n.followups_enabled, n.max_followups, n.report_visibility,
+        n.surprise_rate, n.agent_runtime, n.default_cohort_id, n.exposure_window_days, n.exposure_soft_cap, nowIso(), t.id),
       ...(input.topics
         ? [c.env.DB.prepare("DELETE FROM test_topics WHERE test_id = ?").bind(t.id), ...topicStmts(c.env.DB, t.id, input.topics)]
         : []),
@@ -449,8 +501,11 @@ const content = new Hono<AppEnv>()
     const t = await getTest(c.env.DB, c.req.param("id"));
     requireDraft(t);
     if (t.source_mode === "bank_only") {
+      // Only questions the test can serve count: those in the selected sub-topics (or in no sub-topic).
       const { results } = await c.env.DB.prepare(
-        `SELECT tp.name, (SELECT COUNT(*) FROM questions q WHERE q.topic_id = tt.topic_id AND q.status = 'active') AS n
+        `SELECT tp.name, (SELECT COUNT(*) FROM questions q WHERE q.topic_id = tt.topic_id AND q.status = 'active'
+             AND (json_array_length(tt.subtopic_ids_json) = 0 OR q.subtopic_id IS NULL
+                  OR q.subtopic_id IN (SELECT value FROM json_each(tt.subtopic_ids_json)))) AS n
          FROM test_topics tt JOIN topics tp ON tp.id = tt.topic_id WHERE tt.test_id = ?`,
       ).bind(t.id).all<{ name: string; n: number }>();
       const empty = results.filter((r) => r.n === 0).map((r) => r.name);
@@ -490,13 +545,20 @@ const content = new Hono<AppEnv>()
     const person = (await c.env.DB.prepare("SELECT id, name, email, kind, user_id FROM people WHERE email = ?").bind(input.email).first<PersonRow>())!;
     const delivery = input.delivery ?? (person.kind === "employee" ? "account" : "link");
     if (delivery === "account" && (await hasPendingStaffInvitation(c.env.DB, person))) fail(409, PENDING_STAFF);
+    // Exposure groups: the cohort defaults to the test's; the team defaults to the person's (and an explicit one is kept on the person).
+    const cohortId = input.cohort_id === undefined ? t.default_cohort_id : input.cohort_id;
+    if (input.cohort_id) await checkCohort(c.env.DB, input.cohort_id);
+    if (input.team_id && !(await c.env.DB.prepare("SELECT 1 FROM teams WHERE id = ?").bind(input.team_id).first())) fail(422, "team_id must be an existing team");
+    if (input.team_id) await setPersonTeam(c.env.DB, person.id, input.team_id);
+    const teamId = input.team_id === undefined ? await personTeamId(c.env.DB, person.id) : input.team_id;
 
     const token = newToken();
     const sessionId = newId("ss");
     const days = input.expires_in_days ?? (Number(c.env.INVITE_TTL_DAYS) || 7);
     const expires = addMs(nowIso(), days * 86_400_000);
-    await c.env.DB.prepare("INSERT INTO sessions (id, test_id, person_id, token_hash, invite_expires_at, delivery) VALUES (?, ?, ?, ?, ?, ?)")
-      .bind(sessionId, t.id, person.id, await sha256Hex(token), expires, delivery).run();
+    await c.env.DB.prepare(
+      "INSERT INTO sessions (id, test_id, person_id, token_hash, invite_expires_at, delivery, cohort_id, team_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    ).bind(sessionId, t.id, person.id, await sha256Hex(token), expires, delivery, cohortId ?? null, teamId ?? null).run();
 
     const origin = appOrigin(c.env, c.req.url);
     const url = takeUrl(origin, token);
@@ -515,6 +577,8 @@ const content = new Hono<AppEnv>()
         person: { ...personOut, has_account: !!user_id || account?.status === "has_account" },
         invite_expires_at: expires,
         delivery,
+        cohort_id: cohortId ?? null,
+        team_id: teamId ?? null,
         token, // returned once; only its hash is stored
         url,
         account: account && { status: account.status, invitation_id: account.invitation_id, accept_url: account.accept_url },
@@ -529,7 +593,8 @@ const content = new Hono<AppEnv>()
     const t = await getTest(c.env.DB, c.req.param("id"));
     const canSeeResults = principal(c).permissions.has("sessions.view");
     const { results } = await c.env.DB.prepare(
-      `SELECT s.id, s.status, s.delivery, s.invite_expires_at, s.started_at, s.ended_at, s.end_reason, s.overall_score, s.error, s.created_at,
+      `SELECT s.id, s.status, s.delivery, s.invite_expires_at, s.started_at, s.ended_at, s.end_reason, s.end_kind, s.score_visibility,
+         s.overall_score, s.error, s.created_at, s.cohort_id, (SELECT name FROM cohorts WHERE id = s.cohort_id) AS cohort_name,
          p.id AS person_id, p.name AS person_name, p.email AS person_email, p.kind AS person_kind,
          (p.user_id IS NOT NULL) AS person_has_account, r.recommendation,
          (SELECT COUNT(*) FROM session_items i WHERE i.session_id = s.id AND i.parent_item_id IS NULL AND i.status != 'skipped') AS questions
@@ -545,17 +610,25 @@ const content = new Hono<AppEnv>()
     const db = c.env.DB;
     const s = await getSession(db, c.req.param("id"));
     const test = await getTest(db, s.test_id);
-    const [person, items, events, report, topics] = await Promise.all([
+    const [person, items, events, report, topics, decisions, exposure, groupNames] = await Promise.all([
       db.prepare("SELECT id, name, email, kind, (user_id IS NOT NULL) AS has_account FROM people WHERE id = ?").bind(s.person_id).first(),
       db.prepare("SELECT * FROM session_items WHERE session_id = ? ORDER BY seq").bind(s.id).all<ItemRow>(),
       db.prepare("SELECT type, detail, occurred_at FROM session_events WHERE session_id = ? ORDER BY id").bind(s.id).all(),
       loadReport(db, s, test),
       db.prepare("SELECT id, name FROM topics").all<{ id: string; name: string }>(),
+      db.prepare(
+        `SELECT seq, item_id, source, rec_json, target_json, surprise, reason, fallback_reason, violations_json, served_question_id,
+           served_difficulty, served_tier, model, latency_ms, created_at
+         FROM calibration_decisions WHERE session_id = ? ORDER BY seq`,
+      ).bind(s.id).all<CalibrationRow>(),
+      sessionExposure(db, s, test),
+      db.prepare("SELECT (SELECT name FROM cohorts WHERE id = ?) AS cohort_name, (SELECT name FROM teams WHERE id = ?) AS team_name")
+        .bind(s.cohort_id, s.team_id).first<{ cohort_name: string | null; team_name: string | null }>(),
     ]);
     const names = new Map(topics.results.map((t) => [t.id, t.name]));
     const { token_hash: _omit, account_token_hash: _omit2, ...session } = s;
     return c.json({
-      session,
+      session: { ...session, cohort_name: groupNames?.cohort_name ?? null, team_name: groupNames?.team_name ?? null },
       person,
       test: { id: test.id, title: test.title, purpose: test.purpose, duration_minutes: test.duration_minutes },
       ...report,
@@ -568,6 +641,20 @@ const content = new Hono<AppEnv>()
         presented_at: i.presented_at, answered_at: i.answered_at,
       })),
       events: events.results,
+      /** One row per primary item: what the engine suggested, what was chosen and what was served (FR-62). */
+      calibration: decisions.results.map((d) => {
+        const target = parseJson<{ topic_id: string; subtopic_id: string | null; type: string; difficulty: number } | null>(d.target_json, null);
+        const rec = parseJson<{ topicId: string; type: string; difficulty: number } | null>(d.rec_json, null);
+        return {
+          seq: d.seq, item_id: d.item_id, source: d.source, surprise: d.surprise, reason: d.reason, fallback_reason: d.fallback_reason,
+          violations: parseJson<string[]>(d.violations_json, []),
+          recommended: rec && { topic: names.get(rec.topicId) ?? rec.topicId, type: rec.type, difficulty: rec.difficulty },
+          target: target && { topic: names.get(target.topic_id) ?? target.topic_id, type: target.type, difficulty: target.difficulty },
+          served: { question_id: d.served_question_id, difficulty: d.served_difficulty, tier: d.served_tier },
+          model: d.model, latency_ms: d.latency_ms, created_at: d.created_at,
+        };
+      }),
+      exposure,
     });
   })
 
@@ -619,4 +706,5 @@ const content = new Hono<AppEnv>()
 export const admin = new Hono<AppEnv>()
   .use("*", requireStaff)
   .route("/", content)
-  .route("/", access);
+  .route("/", access)
+  .route("/", groups);

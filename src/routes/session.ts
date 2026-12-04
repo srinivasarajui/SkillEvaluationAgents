@@ -7,8 +7,9 @@ import { evaluationState, type ItemRow, type SessionRow, type TestRow } from "..
 import { addMs, fail, nowIso, parseJson, sha256Hex } from "../lib/util";
 import { answerRequest, json, sessionEvents } from "../lib/validation";
 import { takerReport } from "../services/results";
+import { newSeed } from "../engine/rng";
 import {
-  answerItem, endSession, GRACE_MS, listItems, loadCtx, openNextItem, remainingMs, type NextResult, type SessionCtx,
+  answerItem, endSession, GRACE_MS, listItems, loadCtx, openNextItem, recordActivity, remainingMs, type NextResult, type SessionCtx,
 } from "../services/session";
 
 /** Test-taker API, scoped to one session by its unguessable token. */
@@ -62,6 +63,15 @@ function publicItem(item: ItemRow, ctx: SessionCtx, number: number) {
   };
 }
 
+/**
+ * How the test ended, as the person sees it. Walking away and an active time-up both read "time_up": the
+ * person sees the same calm "time is up" message, and only staff see the difference.
+ */
+function takerEndKind(s: SessionRow) {
+  if (!s.end_kind) return null;
+  return s.end_kind === "left_without_finishing" ? ("time_up" as const) : s.end_kind;
+}
+
 function state(ctx: SessionCtx) {
   const s = ctx.session;
   const ended = ["completed", "evaluating", "evaluated", "failed"].includes(s.status);
@@ -70,6 +80,9 @@ function state(ctx: SessionCtx) {
     evaluated: s.status === "evaluated",
     evaluation: evaluationState(s.status),
     end_reason: s.end_reason,
+    end_kind: takerEndKind(s),
+    /** False when there is no score for the person to see (ended early) or it is for staff only (walked away). */
+    results_shared: !ended || s.score_visibility === "default",
     started_at: s.started_at,
     deadline_at: s.deadline_at,
     remaining_seconds: s.status === "in_progress" ? Math.max(0, Math.floor(remainingMs(s) / 1000)) : null,
@@ -122,10 +135,12 @@ export const session = new Hono<AppEnv>()
       if (ctx.test.status !== "published") fail(409, "This test is no longer available");
       const started = nowIso();
       const deadline = addMs(started, ctx.test.duration_minutes * 60_000);
+      const seed = newSeed();
       const res = await c.env.DB.prepare(
-        "UPDATE sessions SET status = 'in_progress', started_at = ?, deadline_at = ? WHERE id = ? AND status = 'invited'",
-      ).bind(started, deadline, s.id).run();
-      if (res.meta.changes) Object.assign(s, { status: "in_progress", started_at: started, deadline_at: deadline });
+        `UPDATE sessions SET status = 'in_progress', started_at = ?, deadline_at = ?, seed = ?, last_activity_at = ?
+         WHERE id = ? AND status = 'invited'`,
+      ).bind(started, deadline, seed, started, s.id).run();
+      if (res.meta.changes) Object.assign(s, { status: "in_progress", started_at: started, deadline_at: deadline, seed, last_activity_at: started });
       else Object.assign(s, await c.env.DB.prepare("SELECT * FROM sessions WHERE id = ?").bind(s.id).first<SessionRow>());
     }
     requireInProgress(s);
@@ -146,6 +161,15 @@ export const session = new Hono<AppEnv>()
     return c.json(await respondNext(c.env, ctx, next));
   })
 
+  /** A light "still here" signal from the open take page; it decides whether a time-up counts as walking away. */
+  .post("/:token/heartbeat", async (c) => {
+    const ctx = await resolve(c.env, c.req.param("token"));
+    requireInProgress(ctx.session);
+    await recordActivity(c.env.DB, ctx.session);
+    return c.json({ remaining_seconds: Math.max(0, Math.floor(remainingMs(ctx.session) / 1000)), server_time: nowIso() });
+  })
+
+  /** "End test": the session ends now, with no score (DECISIONS: ending a test early). */
   .post("/:token/finish", async (c) => {
     const ctx = await resolve(c.env, c.req.param("token"));
     if (ctx.session.status === "in_progress") await endSession(c.env, ctx.session, "finished_early");
@@ -163,6 +187,7 @@ export const session = new Hono<AppEnv>()
       await c.env.DB.batch(events.map((e) =>
         c.env.DB.prepare("INSERT INTO session_events (session_id, type, detail) VALUES (?, ?, ?)").bind(ctx.session.id, e.type, e.detail)));
     }
+    await recordActivity(c.env.DB, ctx.session);
     return c.json({ recorded: events.length });
   })
 
@@ -171,6 +196,8 @@ export const session = new Hono<AppEnv>()
     const ctx = await resolve(c.env, c.req.param("token"));
     const t: TestRow = ctx.test;
     if (t.report_visibility === "evaluator") fail(403, "Results for this test are shared by the evaluation team");
+    if (ctx.session.score_visibility === "none") fail(403, "You ended this test early, so there is no score or report.");
+    if (ctx.session.score_visibility === "staff") fail(403, "The evaluation team will share the results with you.");
     if (ctx.session.status !== "evaluated") return c.json({ ...state(ctx), ready: false }, 202);
     return c.json({ ...state(ctx), ready: true, ...(await takerReport(c.env.DB, ctx.session, t)) });
   })

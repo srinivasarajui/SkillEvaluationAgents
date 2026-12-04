@@ -19,6 +19,8 @@ interface MySessionRow {
   deadline_at: string | null;
   ended_at: string | null;
   end_reason: string | null;
+  end_kind: SessionRow["end_kind"];
+  score_visibility: SessionRow["score_visibility"];
   overall_score: number | null;
   evaluated_at: string | null;
   created_at: string;
@@ -53,7 +55,7 @@ export const me = new Hono<AppEnv>()
     const p = principal(c);
     if (!p.user) return c.json({ sessions: [] });
     const { results } = await c.env.DB.prepare(
-      `SELECT s.id, s.status, s.delivery, s.invite_expires_at, s.started_at, s.deadline_at, s.ended_at, s.end_reason, s.overall_score,
+      `SELECT s.id, s.status, s.delivery, s.invite_expires_at, s.started_at, s.deadline_at, s.ended_at, s.end_reason, s.end_kind, s.score_visibility, s.overall_score,
          s.evaluated_at, s.created_at, s.account_token_hash,
          t.id AS test_id, t.title, t.description, t.purpose, t.duration_minutes, t.report_visibility, t.status AS test_status
        FROM sessions s JOIN people pp ON pp.id = s.person_id JOIN tests t ON t.id = s.test_id
@@ -67,7 +69,9 @@ export const me = new Hono<AppEnv>()
       const status = s.status === "invited" && Date.parse(s.invite_expires_at) < now ? "expired" : s.status;
       const open = status === "invited" || status === "in_progress";
       const ended = ENDED.includes(status);
-      const reportVisible = s.report_visibility !== "evaluator";
+      // Ended early: no score exists. Walked away: the score is for staff only (DECISIONS, ending a test early).
+      const shared = s.score_visibility === "default";
+      const reportVisible = s.report_visibility !== "evaluator" && shared;
       let url: string | null = null;
       if (open || (ended && reportVisible)) {
         const token = await accountSessionToken(c.env, s.id);
@@ -90,11 +94,14 @@ export const me = new Hono<AppEnv>()
         deadline_at: s.deadline_at,
         ended_at: s.ended_at,
         end_reason: s.end_reason,
+        /** As the person sees it: walking away reads as "time_up". */
+        end_kind: s.end_kind === "left_without_finishing" ? ("time_up" as const) : s.end_kind,
+        results_shared: !ended || shared,
         /** What the person can do now. */
         action: status === "invited" && s.test_status === "published" ? ("start" as const) : status === "in_progress" ? ("continue" as const)
           : ended && reportVisible ? ("view_report" as const) : null,
         url,
-        report_available_to_you: reportVisible,
+        report_available_to_you: s.report_visibility !== "evaluator" && (!ended || shared),
         overall_score: showScore ? s.overall_score : null,
         overall_level: showScore ? levelFor(s.overall_score!) : null,
         created_at: s.created_at,
@@ -114,6 +121,8 @@ export const me = new Hono<AppEnv>()
     if (!s) fail(404, "Session not found");
     const test = (await c.env.DB.prepare("SELECT * FROM tests WHERE id = ?").bind(s.test_id).first<TestRow>())!;
     if (test.report_visibility === "evaluator") fail(403, "Results for this test are shared by the evaluation team");
+    if (s.score_visibility === "none") fail(403, "You ended this test early, so there is no score or report.");
+    if (s.score_visibility === "staff") fail(403, "The evaluation team will share the results with you.");
     if (s.status !== "evaluated") return c.json({ session_id: s.id, ready: false as const, evaluation: evaluationState(s.status) }, 202);
     return c.json({ session_id: s.id, ready: true as const, test: { id: test.id, title: test.title }, ...(await takerReport(c.env.DB, s, test)) });
   });
