@@ -54,6 +54,11 @@ Rules:
 - Calibrate carefully to the requested difficulty level; it drives the adaptive engine.
 - Never reveal the answer in the prompt. Use Markdown code fences for code in prompts.
 - Prefer questions that reveal *why* someone makes a choice (design, best practice, trade-offs).
+- Stay strictly inside the stated scope. Use only the technologies, frameworks, libraries and concepts that the
+  topic, sub-topic or their descriptions name, plus the core built-in features of the named technology.
+  Never require knowledge of a third-party library, tool or framework the scope does not name: for "React state
+  management" test useState, useReducer, lifting state up and Context, not Redux, Zustand or MobX, unless the
+  scope names them. Do not use other libraries as correct answers, distractors or code either.
 Reply with JSON only.`;
 
 function normalise(type: QuestionType, raw: Record<string, unknown>, spec: GenerateSpec): QuestionBody {
