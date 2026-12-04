@@ -54,8 +54,8 @@
   },
   "migrations": [{ "tag": "v1-staff-agent", "new_sqlite_classes": ["StaffAgent"] }],
 
-  // Close sessions whose time ran out while the taker was away.
-  "triggers": { "crons": ["*/5 * * * *"] },
+  // Every 5 minutes: close sessions whose time ran out while the taker was away. Mondays 02:41 UTC: Bank Steward.
+  "triggers": { "crons": ["*/5 * * * *", "41 2 * * 1"] },
 
   "vars": {
     // Model per agent as "provider:model". Providers: workers-ai (default), anthropic (via AI Gateway),

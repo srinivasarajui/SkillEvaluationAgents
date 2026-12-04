@@ -169,7 +169,7 @@ describe("bindings", () => {
     expect(messages[1]!.text).toBe(STAFF_AGENT_PLACEHOLDER);
   });
 
-  it("BANK_BUILD_WORKFLOW runs the stub and marks the build failed", async () => {
+  it("BANK_BUILD_WORKFLOW fails a build with nothing planned", async () => {
     const id = crypto.randomUUID();
     await env.DB.prepare("INSERT INTO bank_builds (id, requested_by, status) VALUES (?, 'test', 'running')").bind(id).run();
     await env.BANK_BUILD_WORKFLOW.create({ id, params: { buildId: id } });
@@ -180,6 +180,6 @@ describe("bindings", () => {
       if (row?.status !== "running") break;
       await new Promise((r) => setTimeout(r, 50));
     }
-    expect(row).toEqual({ status: "failed", error: "Question bank builds are not available yet." });
+    expect(row).toEqual({ status: "failed", error: "This build has no questions planned." });
   });
 });
