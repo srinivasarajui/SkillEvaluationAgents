@@ -12,6 +12,7 @@ import {
   formatIssues, generateRequest, inviteRequest, itemOverride, json, query, questionCreate, questionListQuery, questionPatch,
   testCreate, testUpdate, topicCreate, topicUpdate,
 } from "../lib/validation";
+import { sessionTrails, weeklyCounts } from "../services/muggu";
 import { defaultLevelFor } from "../services/proctoring";
 import { loadReport, recomputeAndStore } from "../services/results";
 import { checkStoredQuestion, generateInScope, questionScopeStatements, sessionScopeSummary, snapshotTestScope } from "../services/scope";
@@ -188,6 +189,15 @@ const content = new Hono<AppEnv>()
     const db = c.env.DB;
     const since = addMs(nowIso(), -30 * 86_400_000);
     const week = addMs(nowIso(), -7 * 86_400_000);
+    const eightWeeks = addMs(nowIso(), -56 * 86_400_000);
+    const [live, ended] = await Promise.all([
+      db.prepare(
+        `SELECT s.id, s.started_at, s.deadline_at, t.id AS test_id, t.title AS test_title, t.max_questions, p.name AS person_name
+         FROM sessions s JOIN tests t ON t.id = s.test_id JOIN people p ON p.id = s.person_id
+         WHERE s.status = 'in_progress' ORDER BY s.started_at, s.id LIMIT 20`,
+      ).all<{ id: string; started_at: string | null; deadline_at: string | null; test_id: string; test_title: string; max_questions: number; person_name: string }>(),
+      db.prepare("SELECT ended_at FROM sessions WHERE ended_at >= ?").bind(eightWeeks).all<{ ended_at: string }>(),
+    ]);
     const [byStatus, recent, thisWeek, topics, tests, latest, activity, lowConfidence, integrity, failed] = await Promise.all([
       db.prepare("SELECT status, COUNT(*) AS n FROM sessions GROUP BY status").all<{ status: string; n: number }>(),
       db.prepare(
@@ -270,7 +280,14 @@ const content = new Hono<AppEnv>()
         detail: `${f.n} integrity signals (${f.types.split(",").join(", ")})`, at: f.at,
       })),
     ].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 20);
+    const trails = await sessionTrails(db, [...live.results.map((l) => l.id), ...flags.map((f) => f.session_id), ...activity.results.map((a) => a.id)]);
     return c.json({
+      /** Sessions finished per week, the last 8 weeks, oldest first. */
+      weekly: weeklyCounts(ended.results.map((e) => e.ended_at), Date.now()),
+      /** Sessions being taken right now, oldest start first so rows keep their place as they update. */
+      live: live.results,
+      /** Each listed session's questions so far (live, flagged and recent sessions), for its muggu thumbnail. */
+      trails,
       pass_score: PASS_SCORE,
       sessions_by_status: statusCounts,
       in_progress: statusCounts.in_progress ?? 0,

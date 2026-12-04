@@ -94,11 +94,23 @@ function state(ctx: SessionCtx) {
 async function respondNext(env: Env, ctx: SessionCtx, next: NextResult) {
   if ("end" in next) {
     await endSession(env, ctx.session, next.end);
-    return { ...state(ctx), item: null };
+    return { ...state(ctx), item: null, progress: null };
   }
   const items = await listItems(env.DB, ctx.session.id);
   const number = items.filter((i) => i.parent_item_id === null && i.status !== "skipped").length;
-  return { ...state(ctx), item: publicItem(next.item, ctx, number) };
+  return { ...state(ctx), item: publicItem(next.item, ctx, number), progress: progressOf(items, ctx.test.max_questions) };
+}
+
+/**
+ * The shape of the test so far, for the take page's progress strip: the planned number of questions and, in
+ * order, each question shown with whether it is answered or current and whether it is a follow-up. Carries
+ * no topics, difficulties or scores.
+ */
+export function progressOf(items: ItemRow[], planned: number) {
+  const trail = items
+    .filter((i) => i.status !== "skipped")
+    .map((i) => ({ followup: i.parent_item_id !== null, state: i.status === "presented" ? ("current" as const) : ("answered" as const) }));
+  return { planned, trail };
 }
 
 export const session = new Hono<AppEnv>()
@@ -153,7 +165,7 @@ export const session = new Hono<AppEnv>()
 
   .get("/:token/current", async (c) => {
     const ctx = await resolve(c.env, c.req.param("token"));
-    if (ctx.session.status !== "in_progress") return c.json({ ...state(ctx), item: null });
+    if (ctx.session.status !== "in_progress") return c.json({ ...state(ctx), item: null, progress: null });
     return c.json(await respondNext(c.env, ctx, await openNextItem(c.env, ctx, await listItems(c.env.DB, ctx.session.id))));
   })
 

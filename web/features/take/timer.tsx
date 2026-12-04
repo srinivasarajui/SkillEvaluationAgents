@@ -9,7 +9,7 @@ export const TIME_UP_RETRY_MS = 10_000;
 
 /**
  * Time left, counted down locally from the server's remaining_seconds (the server enforces the deadline).
- * Never alarming: no red, no flashing. Near the end it changes to a calm "nearly done" style, and
+ * Quiet text, never alarming: no red, no flashing. Near the end it turns turmeric with a calm "nearly done", and
  * thresholds (10, 5 and 1 minutes left) are announced politely to screen readers, once each.
  * At zero it calls onTimeUp at once and then every TIME_UP_RETRY_MS: the server ends the session only
  * after a short grace period, so the first check usually still sees the test in progress.
@@ -53,8 +53,8 @@ export function Timer({ remainingSeconds, syncedAt, totalSeconds, onTimeUp }: { 
         role="timer"
         aria-label={`Time left: ${spokenDuration(left)}`}
         className={cn(
-          "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-sm font-medium tabular-nums",
-          near ? "border-warning/50 text-warning" : "text-foreground",
+          "inline-flex items-center gap-1.5 px-1 py-1 text-sm font-medium tabular-nums transition-colors duration-500",
+          near ? "text-warning" : "text-foreground",
         )}
       >
         <Clock className="size-4" aria-hidden />

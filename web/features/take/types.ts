@@ -83,5 +83,5 @@ export function announcementFor(prev: number, next: number, total: number): stri
   return null;
 }
 
-/** The calm "nearly done" state: the last 5 minutes, or the last fifth of a short test. */
-export const isNearEnd = (remaining: number, total: number) => remaining > 0 && remaining <= Math.min(300, Math.max(60, total * 0.2));
+/** The calm "nearly done" state (turmeric, never red): the last 2 minutes, or the last fifth of a very short test. */
+export const isNearEnd = (remaining: number, total: number) => remaining > 0 && remaining <= Math.min(120, Math.max(60, total * 0.2));

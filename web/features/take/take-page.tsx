@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { COMPANY_NAME, PRODUCT_NAME } from "@/components/brand";
 import { Markdown } from "@/components/markdown";
+import { MugguStrip } from "@/components/muggu";
 import { usePageTitle } from "@/components/page";
 import { ReportDelayed, ReportView, type ReportData } from "@/components/report-view";
 import { ErrorState, LoadingState } from "@/components/states";
@@ -84,22 +85,26 @@ export function TakePage({ token }: { token: string }) {
   return <Finished token={token} info={data} />;
 }
 
-function TakeShell({ title, progress, aside, children }: { title?: string; progress?: string; aside?: React.ReactNode; children: React.ReactNode }) {
+function TakeShell({
+  title, progress, strip, aside, timer, children,
+}: { title?: string; progress?: string; strip?: React.ReactNode; aside?: React.ReactNode; timer?: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="flex min-h-dvh flex-col bg-background">
-      <header className="sticky top-0 z-10 border-b bg-background">
-        <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3 sm:px-6">
-          <div className="min-w-0 flex-1">
-            <p className="text-xs text-muted-foreground">
-              {PRODUCT_NAME} by {COMPANY_NAME}
+      <header className="chrome sticky top-0 z-10 shadow-pop">
+        <div className="take-head mx-auto max-w-[45rem] px-4 pt-3 pb-2.5 sm:px-6">
+          <div className="min-w-0 [grid-area:brand]">
+            <p className="truncate text-sm leading-tight">
+              <span className="font-brand font-semibold whitespace-nowrap">{PRODUCT_NAME}</span> <span className="text-muted-foreground">by {COMPANY_NAME}</span>
             </p>
-            {title && <p className="truncate text-sm font-medium">{title}</p>}
+            {title && <p className="truncate text-xs text-muted-foreground">{title}</p>}
           </div>
-          {progress && <p className="text-sm text-muted-foreground">{progress}</p>}
-          {aside}
+          {aside && <div className="flex justify-end [grid-area:aside]">{aside}</div>}
+          {timer && <div className="flex justify-end [grid-area:timer]">{timer}</div>}
+          {strip && <div className="min-w-0 self-center [grid-area:strip]">{strip}</div>}
+          {progress && <p className="hidden self-center text-right text-xs text-muted-foreground tabular-nums [grid-area:progress] sm:block">{progress}</p>}
         </div>
       </header>
-      <main id="main" tabIndex={-1} className="mx-auto w-full max-w-3xl flex-1 px-4 py-8 outline-none sm:px-6">
+      <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[45rem] flex-1 px-4 py-8 outline-none sm:px-6">
         {children}
       </main>
     </div>
@@ -278,30 +283,30 @@ function Runner({ token, info }: { token: string; info: TakeInfo }) {
     <TakeShell
       title={info.test.title}
       progress={progress}
-      aside={
-        <>
-          {proctoring.indicator}
-          {timer}
-        </>
-      }
+      strip={state?.progress ? <MugguStrip progress={state.progress} /> : null}
+      aside={proctoring.indicator}
+      timer={timer}
     >
       <form
-        className="grid gap-6 [&>*]:min-w-0"
+        key={item.id}
+        className="settle-in grid gap-6 [&>*]:min-w-0"
         onSubmit={(e) => {
           e.preventDefault();
           if (!busy) doSubmit();
         }}
         aria-busy={busy}
       >
-        <div className="grid gap-2 [&>*]:min-w-0">
-          <p className="text-sm text-muted-foreground">
-            {item.topic}
-            {item.subtopic ? ` · ${item.subtopic}` : ""} · {item.is_followup ? "Follow-up" : (TYPE_LABELS[item.type] ?? item.type)}
-          </p>
-          <h1 ref={headingRef} tabIndex={-1} className="text-lg font-semibold outline-none">
-            {progress}
-          </h1>
-          <div id={`prompt-${item.id}`} className="min-w-0 text-base">
+        <div className="grid gap-3 [&>*]:min-w-0">
+          <div className="grid gap-0.5">
+            <h1 ref={headingRef} tabIndex={-1} className="text-xl font-semibold tracking-tight outline-none">
+              {progress}
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              {item.topic}
+              {item.subtopic ? ` › ${item.subtopic}` : ""} · {item.is_followup ? "Follow-up" : (TYPE_LABELS[item.type] ?? item.type)}
+            </p>
+          </div>
+          <div id={`prompt-${item.id}`} className="min-w-0 max-w-[70ch] text-base leading-relaxed">
             <Markdown text={item.prompt} />
           </div>
         </div>
@@ -313,14 +318,14 @@ function Runner({ token, info }: { token: string; info: TakeInfo }) {
           </Alert>
         )}
         <div className="flex flex-wrap items-center gap-3 border-t pt-4">
-          <Button type="submit" disabled={busy}>
-            {submit.isPending ? (aiGraded ? "Reviewing your answer…" : "Saving…") : "Submit answer"}
+          <Button variant="ghost" disabled={busy} onClick={() => setConfirmFinish(true)}>
+            End test
           </Button>
-          <p className="text-sm text-muted-foreground" role="status" aria-live="polite">
+          <p className="min-w-0 flex-1 text-sm text-muted-foreground" role="status" aria-live="polite">
             {submit.isPending ? (aiGraded ? "Reviewing your answer. This can take a few seconds." : "Saving your answer.") : ""}
           </p>
-          <Button variant="ghost" className="ml-auto" disabled={busy} onClick={() => setConfirmFinish(true)}>
-            End test
+          <Button type="submit" size="lg" disabled={busy} className="ml-auto">
+            {submit.isPending ? (aiGraded ? "Reviewing your answer…" : "Saving…") : "Submit answer"}
           </Button>
         </div>
       </form>

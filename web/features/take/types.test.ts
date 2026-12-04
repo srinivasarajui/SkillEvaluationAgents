@@ -69,8 +69,8 @@ describe("timer announcements", () => {
   });
 
   it("is nearly done in the last 5 minutes, or the last fifth of a short test", () => {
-    expect(isNearEnd(301, 3600)).toBe(false);
-    expect(isNearEnd(300, 3600)).toBe(true);
+    expect(isNearEnd(121, 3600)).toBe(false);
+    expect(isNearEnd(120, 3600)).toBe(true);
     expect(isNearEnd(0, 3600)).toBe(false);
     expect(isNearEnd(60, 300)).toBe(true);
     expect(isNearEnd(61, 300)).toBe(false);

@@ -1,10 +1,11 @@
 import type * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
-import { AlertTriangle, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { visibleNav } from "@/components/app-shell";
 import { PageHeader, usePageTitle } from "@/components/page";
-import { ScoreBar } from "@/components/score-bar";
+import { MugguThumb, TopicMark } from "@/components/muggu";
+import { scoreRadius, topicHue } from "@/components/muggu-model";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { StatusBadge } from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
@@ -44,7 +45,8 @@ function DashboardPage() {
 
 function DashboardContent() {
   const { me } = Route.useRouteContext();
-  const q = useQuery(dashboardQuery);
+  // Live rows refresh in place every 15 seconds; rows are keyed by session and the columns never move.
+  const q = useQuery({ ...dashboardQuery, refetchInterval: 15_000 });
   const canOpenSessions = can(me, "sessions.view");
   return (
     <>
@@ -66,14 +68,12 @@ function DashboardContent() {
       ) : q.isError ? (
         <ErrorState error={q.error} onRetry={() => q.refetch()} />
       ) : (
-        <div className="grid gap-6 [&>*]:min-w-0">
-          <Stats d={q.data} />
+        <div className="grid gap-8 [&>*]:min-w-0">
+          <Overview d={q.data} />
+          <NeedsReview d={q.data} canOpen={canOpenSessions} />
+          <LiveSessions d={q.data} canOpen={canOpenSessions} />
           <div className="grid gap-6 lg:grid-cols-2 [&>*]:min-w-0">
-            <Flags d={q.data} canOpen={canOpenSessions} />
             <Activity d={q.data} canOpen={canOpenSessions} />
-          </div>
-          <div className="grid gap-6 lg:grid-cols-2 [&>*]:min-w-0">
-            <TopicScores d={q.data} />
             <Models />
           </div>
           <TestsOverview d={q.data} />
@@ -83,32 +83,86 @@ function DashboardContent() {
   );
 }
 
-function Stat({ label, value, hint }: { label: string; value: string | number; hint?: string }) {
+/** The top row: one band, four readings. Not a row of KPI tiles. */
+function Overview({ d }: { d: Dashboard }) {
+  const reviewSessions = new Set(d.flags.map((f) => f.session_id)).size;
   return (
-    <Card className="gap-1 py-4">
-      <CardContent className="grid gap-1">
-        <p className="text-sm text-muted-foreground">{label}</p>
-        <p className="text-3xl font-semibold tabular-nums">{value}</p>
-        {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
-      </CardContent>
-    </Card>
+    <section aria-labelledby="stats-heading" className="rounded-lg border bg-card p-2">
+      <h2 id="stats-heading" className="sr-only">
+        This week
+      </h2>
+      <dl className="grid divide-border sm:grid-cols-2 sm:divide-x lg:grid-cols-[1.2fr_0.7fr_1.5fr_0.8fr] [&>div]:border-b [&>div]:p-3 lg:[&>div]:border-b-0 [&>div:last-child]:border-b-0">
+        <div className="grid content-start gap-1">
+          <dt className="text-sm text-muted-foreground">Tests taken this week</dt>
+          <dd className="flex items-end gap-4">
+            <span className="text-3xl font-semibold tabular-nums">{d.this_week.finished}</span>
+            <WeekSpark weekly={d.weekly} />
+          </dd>
+          <dd className="text-xs text-muted-foreground">
+            {d.this_week.started} started · {d.this_week.evaluated} evaluated
+          </dd>
+        </div>
+        <div className="grid content-start gap-1">
+          <dt className="text-sm text-muted-foreground">In progress now</dt>
+          <dd className="text-3xl font-semibold tabular-nums">{d.in_progress}</dd>
+        </div>
+        <div className="grid content-start gap-2">
+          <dt className="text-sm text-muted-foreground">Average score by topic</dt>
+          <dd>
+            {d.topics.length === 0 ? (
+              <p className="text-sm text-muted-foreground">Scores appear here once sessions are evaluated.</p>
+            ) : (
+              <ul className="grid gap-1 text-sm">
+                {d.topics.slice(0, 5).map((t) => (
+                  <li key={t.topic_id} className="grid grid-cols-[1fr_auto_2.5rem] items-center gap-2">
+                    <TopicMark topicId={t.topic_id} className="min-w-0 truncate">
+                      {t.name}
+                    </TopicMark>
+                    <ScoreDot score={t.avg_score / 10} topicId={t.topic_id} />
+                    <span className="text-right tabular-nums">{formatScore(t.avg_score)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </dd>
+        </div>
+        <div className="grid content-start gap-1">
+          <dt className="text-sm text-muted-foreground">Needs review</dt>
+          <dd className="text-3xl font-semibold tabular-nums">{reviewSessions}</dd>
+          <dd className="text-xs text-muted-foreground">
+            Pass rate ({d.pass_score}/10 or more), last 30 days: {formatPercent(d.last_30_days.pass_rate)}
+          </dd>
+        </div>
+      </dl>
+    </section>
   );
 }
 
-function Stats({ d }: { d: Dashboard }) {
+/** Sessions finished per week for 8 weeks; the first week with any tests is marked as the onset. */
+function WeekSpark({ weekly }: { weekly: number[] }) {
+  const max = Math.max(1, ...weekly);
+  const w = 8 * 10;
+  const h = 28;
+  const pts = weekly.map((n, i) => ({ x: 4 + i * 10, y: h - 4 - (n / max) * (h - 8) }));
+  const onset = weekly.findIndex((n) => n > 0);
+  const label = `Tests finished per week, last 8 weeks, oldest first: ${weekly.join(", ")}`;
   return (
-    <section aria-labelledby="stats-heading">
-      <h2 id="stats-heading" className="sr-only">
-        Key numbers
-      </h2>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <Stat label="Tests taken this week" value={d.this_week.finished} hint={`${d.this_week.started} started`} />
-        <Stat label="In progress now" value={d.in_progress} />
-        <Stat label="Evaluated this week" value={d.this_week.evaluated} />
-        <Stat label="Average score this week" value={d.this_week.avg_score === null ? "–" : `${formatScore(d.this_week.avg_score)}`} hint="out of 10" />
-        <Stat label="Pass rate, last 30 days" value={formatPercent(d.last_30_days.pass_rate)} hint={`Pass = ${d.pass_score}/10 or more, ${d.last_30_days.evaluated} evaluated`} />
-      </div>
-    </section>
+    <svg role="img" aria-label={label} viewBox={`0 0 ${w} ${h}`} width={w} height={h} className="mb-1 overflow-visible">
+      <polyline points={pts.map((p) => `${p.x},${p.y}`).join(" ")} fill="none" stroke="var(--chart-1)" strokeWidth={1.4} strokeLinejoin="round" strokeLinecap="round" />
+      {pts.map((p, i) => (
+        <circle key={i} cx={p.x} cy={p.y} r={i === pts.length - 1 ? 2.6 : 1.4} fill={i === pts.length - 1 ? "var(--turmeric)" : "var(--chart-1)"} />
+      ))}
+      {onset >= 0 && <line x1={pts[onset]!.x} x2={pts[onset]!.x} y1={2} y2={h - 1} stroke="var(--muggu-dot)" strokeDasharray="2 2" />}
+    </svg>
+  );
+}
+
+/** A score as a dot on the fixed size scale shared by every muggu. */
+function ScoreDot({ score, topicId }: { score: number; topicId: string }) {
+  return (
+    <svg aria-hidden viewBox="0 0 10 10" width={18} height={18}>
+      <circle cx={5} cy={5} r={scoreRadius(score)} fill={topicHue(topicId)} />
+    </svg>
   );
 }
 
@@ -122,38 +176,122 @@ function SessionLink({ id, canOpen, children }: { id: string; canOpen: boolean; 
   );
 }
 
-function Flags({ d, canOpen }: { d: Dashboard; canOpen: boolean }) {
+function NeedsReview({ d, canOpen }: { d: Dashboard; canOpen: boolean }) {
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Needs a look</CardTitle>
-        <CardDescription>Low-confidence AI grades, sessions with many integrity signals, and failed evaluations.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        {d.flags.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Nothing to review right now.</p>
-        ) : (
-          <ul className="grid gap-3">
-            {d.flags.map((f) => (
-              <li key={`${f.kind}-${f.session_id}`} className="flex gap-3">
-                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-                <div className="grid gap-0.5 text-sm">
-                  <div className="flex flex-wrap items-center gap-2">
+    <section aria-labelledby="review-heading" className="grid gap-3">
+      <div>
+        <h2 id="review-heading" className="text-lg font-semibold">
+          Needs review
+        </h2>
+        <p className="text-sm text-muted-foreground">Low-confidence AI grades, sessions with integrity signals, and failed evaluations.</p>
+      </div>
+      {d.flags.length === 0 ? (
+        <p className="rounded-lg border border-dashed px-4 py-6 text-sm text-muted-foreground">Nothing to review right now.</p>
+      ) : (
+        <div className="rounded-lg border bg-card p-2">
+          <Table className="table-fixed">
+            <colgroup>
+              <col className="w-32" />
+              <col className="w-[22%]" />
+              <col />
+              <col className="w-44" />
+              <col className="w-32" />
+            </colgroup>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Pattern</TableHead>
+                <TableHead>Person</TableHead>
+                <TableHead>Why</TableHead>
+                <TableHead>Flag</TableHead>
+                <TableHead className="text-right">When</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {d.flags.map((f) => (
+                <TableRow key={`${f.kind}-${f.session_id}`}>
+                  <TableCell>
+                    <MugguThumb trail={d.trails[f.session_id] ?? []} label={`${f.person_name}'s questions`} />
+                  </TableCell>
+                  <TableCell className="truncate">
                     <SessionLink id={f.session_id} canOpen={canOpen}>
                       {f.person_name}
                     </SessionLink>
-                    <Badge variant={f.kind === "evaluation_failed" ? "destructive" : "warning"}>{FLAG_LABELS[f.kind]}</Badge>
-                  </div>
-                  <span className="text-muted-foreground">
-                    {f.test_title} · {f.detail} · {formatRelative(f.at)}
-                  </span>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </CardContent>
-    </Card>
+                    <span className="block truncate text-xs text-muted-foreground">{f.test_title}</span>
+                  </TableCell>
+                  <TableCell className="text-sm whitespace-normal text-muted-foreground">{f.detail}</TableCell>
+                  <TableCell>
+                    <Badge variant={f.kind === "low_confidence" ? "warning" : "destructive"}>{FLAG_LABELS[f.kind]}</Badge>
+                  </TableCell>
+                  <TableCell className="text-right text-sm text-muted-foreground">{formatRelative(f.at)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function LiveSessions({ d, canOpen }: { d: Dashboard; canOpen: boolean }) {
+  const now = Date.now();
+  return (
+    <section aria-labelledby="live-heading" className="grid gap-3">
+      <div>
+        <h2 id="live-heading" className="text-lg font-semibold">
+          Live sessions
+        </h2>
+        <p className="text-sm text-muted-foreground">Tests being taken now. Rows update every few seconds.</p>
+      </div>
+      {d.live.length === 0 ? (
+        <p className="rounded-lg border border-dashed px-4 py-6 text-sm text-muted-foreground">No one is taking a test right now.</p>
+      ) : (
+        <div className="rounded-lg border bg-card p-2">
+          <Table className="table-fixed">
+            <colgroup>
+              <col className="w-32" />
+              <col className="w-[22%]" />
+              <col />
+              <col className="w-36" />
+              <col className="w-32" />
+            </colgroup>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Pattern</TableHead>
+                <TableHead>Person</TableHead>
+                <TableHead>Test</TableHead>
+                <TableHead className="text-right">Questions</TableHead>
+                <TableHead className="text-right">Time left</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {d.live.map((l) => {
+                const trail = d.trails[l.id] ?? [];
+                const asked = trail.filter((t) => !t.followup).length;
+                const left = l.deadline_at ? Math.max(0, Math.round((Date.parse(l.deadline_at) - now) / 60_000)) : null;
+                return (
+                  <TableRow key={l.id}>
+                    <TableCell>
+                      <MugguThumb trail={trail} label={`${l.person_name}'s questions so far`} />
+                    </TableCell>
+                    <TableCell className="truncate">
+                      <SessionLink id={l.id} canOpen={canOpen}>
+                        {l.person_name}
+                      </SessionLink>
+                    </TableCell>
+                    <TableCell className="truncate text-muted-foreground">{l.test_title}</TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {asked} of up to {l.max_questions}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">{left === null ? "–" : `${left} min`}</TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -169,40 +307,21 @@ function Activity({ d, canOpen }: { d: Dashboard; canOpen: boolean }) {
         ) : (
           <ul className="grid gap-3">
             {d.activity.map((a) => (
-              <li key={a.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-                <SessionLink id={a.id} canOpen={canOpen}>
-                  {a.person_name}
-                </SessionLink>
-                <StatusBadge status={a.status} />
-                {a.overall_score !== null && <span className="tabular-nums">{formatScore(a.overall_score)}/10</span>}
-                <span className="basis-full text-muted-foreground">
-                  {a.test_title} · {formatRelative(a.at)}
-                </span>
+              <li key={a.id} className="flex items-center gap-3 text-sm">
+                <MugguThumb trail={d.trails[a.id] ?? []} label={`${a.person_name}'s questions`} />
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+                  <SessionLink id={a.id} canOpen={canOpen}>
+                    {a.person_name}
+                  </SessionLink>
+                  <StatusBadge status={a.status} />
+                  {a.overall_score !== null && <span className="tabular-nums">{formatScore(a.overall_score)}/10</span>}
+                  <span className="basis-full truncate text-muted-foreground">
+                    {a.test_title} · {formatRelative(a.at)}
+                  </span>
+                </div>
               </li>
             ))}
           </ul>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
-
-function TopicScores({ d }: { d: Dashboard }) {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Average score by topic</CardTitle>
-        <CardDescription>All evaluated sessions.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        {d.topics.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Scores appear here once sessions are evaluated.</p>
-        ) : (
-          <div className="grid gap-4">
-            {d.topics.map((t) => (
-              <ScoreBar key={t.topic_id} label={t.name} score={Math.round(t.avg_score * 10) / 10} detail={`${t.sessions} session${t.sessions === 1 ? "" : "s"}`} />
-            ))}
-          </div>
         )}
       </CardContent>
     </Card>

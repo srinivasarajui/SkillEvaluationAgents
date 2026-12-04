@@ -63,6 +63,7 @@ test("admin creates a test, a candidate takes it by link, the admin opens the re
     previous = heading;
     if (!checkedQuestionPage) {
       await expect(taker.getByRole("timer")).toBeVisible();
+      await expect(taker.getByRole("img", { name: /^Progress: \d+ of up to 4 questions answered/ })).toBeVisible();
       await expectAccessible(taker, "/take (question)");
       checkedQuestionPage = true;
     }

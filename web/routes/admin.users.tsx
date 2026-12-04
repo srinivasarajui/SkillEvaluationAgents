@@ -160,7 +160,7 @@ function UsersTab() {
                     )}
                   </TableCell>
                   <TableCell className="text-sm">{u.sign_in_methods.map((m) => METHOD_LABELS[m] ?? m).join(", ") || "–"}</TableCell>
-                  <TableCell>{u.banned ? <Badge variant="destructive">Suspended</Badge> : <Badge variant="success">Active</Badge>}</TableCell>
+                  <TableCell>{u.banned ? <Badge variant="destructive">Suspended</Badge> : <Badge variant="secondary">Active</Badge>}</TableCell>
                   <TableCell className="text-right">
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>

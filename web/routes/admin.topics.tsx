@@ -106,7 +106,7 @@ function TopicsPage() {
                   {t.subtopics.length === 0 ? (
                     <p className="text-sm text-muted-foreground">None yet. The whole topic is tested as one.</p>
                   ) : (
-                    <ul className="divide-y rounded-md border">
+                    <ul className="divide-y border-y">
                       {t.subtopics.map((s) => (
                         <li key={s.id} className="flex items-center gap-3 px-3 py-2 text-sm">
                           <div className="min-w-0 flex-1">

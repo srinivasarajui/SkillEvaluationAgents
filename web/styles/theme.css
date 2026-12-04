@@ -1,65 +1,136 @@
 /*
  * Ardhamaindha? design tokens: every colour, radius, font and the spacing scale live here.
  * Components use only these tokens (through Tailwind utilities such as bg-primary, text-muted-foreground,
- * rounded-md, font-mono), never raw colours. The visual pass replaces the values in this file.
+ * rounded-md, font-mono), never raw colours.
+ *
+ * Direction "Muggulu dot grid": a test is drawn like a muggu at the doorstep, one dot at a time.
+ *  - Deep indigo for the chrome (take header band, staff rail) with rice-flour white strokes on it.
+ *  - A lime-washed off-white ground; cards a shade lighter.
+ *  - Turmeric marks the current dot, the selection and the primary action.
+ *  - Leaf green appears only on results (scores, pass, evaluated).
+ *  - A muted kumkum red is kept for real errors and integrity flags. Never for time.
+ *  - One fixed hue per topic everywhere: turmeric, leaf, peacock, laterite, indigo-light (--topic-1..5).
  *
  * Light and dark: each colour is light-dark(<light>, <dark>). The page follows the system setting;
- * <html class="dark"> or <html class="light"> forces one.
+ * <html class="dark"> or <html class="light"> forces one. Text pairs meet WCAG 2.2 AA (4.5:1), and
+ * marks and control borders meet 3:1 against the ground they sit on.
  */
+@font-face {
+  font-family: "Noto Sans Telugu";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/fonts/noto-sans-telugu-600-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2212, U+FEFF, U+FFFD;
+}
+
 :root {
   color-scheme: light dark;
 
-  /* Type */
+  /* Type: a workhorse UI sans; Noto Sans Telugu for the product name only. */
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Telugu", sans-serif;
+  --font-brand: "Noto Sans Telugu", var(--font-sans);
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 
   /* Shape and spacing */
   --radius: 0.5rem;
   --spacing: 0.25rem;
 
+  /* Raw world colours (use the role tokens below in components) */
+  --indigo: light-dark(oklch(0.3 0.1 274), oklch(0.25 0.075 274));
+  --indigo-raised: light-dark(oklch(0.37 0.11 274), oklch(0.32 0.085 274));
+  --indigo-line: light-dark(oklch(0.42 0.09 274), oklch(0.38 0.07 274));
+  --rice: oklch(0.97 0.012 95);
+  --rice-muted: oklch(0.84 0.035 270);
+  --turmeric: light-dark(oklch(0.8 0.15 80), oklch(0.82 0.145 82));
+  --turmeric-ink: light-dark(oklch(0.5 0.11 68), oklch(0.84 0.13 84));
+
   /* Surfaces */
-  --background: light-dark(oklch(1 0 0), oklch(0.17 0 0));
-  --foreground: light-dark(oklch(0.18 0 0), oklch(0.96 0 0));
-  --card: light-dark(oklch(1 0 0), oklch(0.21 0 0));
+  --background: light-dark(oklch(0.972 0.02 118), oklch(0.19 0.025 275));
+  --foreground: light-dark(oklch(0.24 0.045 275), oklch(0.95 0.012 100));
+  --card: light-dark(oklch(0.992 0.009 115), oklch(0.225 0.032 275));
   --card-foreground: var(--foreground);
-  --popover: light-dark(oklch(1 0 0), oklch(0.23 0 0));
+  --popover: light-dark(oklch(0.995 0.006 115), oklch(0.245 0.035 275));
   --popover-foreground: var(--foreground);
 
-  /* Actions */
-  --primary: light-dark(oklch(0.24 0 0), oklch(0.93 0 0));
-  --primary-foreground: light-dark(oklch(0.985 0 0), oklch(0.2 0 0));
-  --secondary: light-dark(oklch(0.96 0 0), oklch(0.28 0 0));
+  /* Actions: turmeric with indigo ink */
+  --primary: var(--turmeric);
+  --primary-foreground: oklch(0.24 0.06 275);
+  --secondary: light-dark(oklch(0.935 0.025 115), oklch(0.29 0.035 275));
   --secondary-foreground: var(--foreground);
-  --accent: light-dark(oklch(0.95 0 0), oklch(0.3 0 0));
+  --accent: light-dark(oklch(0.925 0.035 108), oklch(0.31 0.04 275));
   --accent-foreground: var(--foreground);
-  --muted: light-dark(oklch(0.965 0 0), oklch(0.26 0 0));
-  --muted-foreground: light-dark(oklch(0.46 0 0), oklch(0.74 0 0));
+  --muted: light-dark(oklch(0.945 0.02 115), oklch(0.255 0.03 275));
+  --muted-foreground: light-dark(oklch(0.45 0.035 275), oklch(0.77 0.03 275));
 
   /* Status (text on these backgrounds uses the matching -foreground) */
-  --destructive: light-dark(oklch(0.52 0.2 27), oklch(0.7 0.17 22));
-  --destructive-foreground: light-dark(oklch(0.985 0 0), oklch(0.2 0 0));
-  --success: light-dark(oklch(0.5 0.12 150), oklch(0.75 0.13 150));
-  --success-foreground: light-dark(oklch(0.985 0 0), oklch(0.2 0 0));
-  /* Calm attention (e.g. the timer near the end): never alarming. */
-  --warning: light-dark(oklch(0.5 0.1 75), oklch(0.82 0.11 85));
-  --warning-foreground: light-dark(oklch(0.985 0 0), oklch(0.2 0 0));
-  --info: light-dark(oklch(0.48 0.12 250), oklch(0.75 0.11 250));
-  --info-foreground: light-dark(oklch(0.985 0 0), oklch(0.2 0 0));
+  /* Muted kumkum: real errors and integrity flags only. */
+  --destructive: light-dark(oklch(0.5 0.14 22), oklch(0.74 0.11 22));
+  --destructive-foreground: light-dark(oklch(0.985 0.005 95), oklch(0.2 0.03 275));
+  /* Leaf: results only. */
+  --success: light-dark(oklch(0.47 0.11 145), oklch(0.77 0.12 145));
+  --success-foreground: light-dark(oklch(0.985 0.005 95), oklch(0.2 0.03 275));
+  /* Calm attention (the timer near the end, things to look at): turmeric, never alarming. */
+  --warning: var(--turmeric-ink);
+  --warning-foreground: light-dark(oklch(0.985 0.005 95), oklch(0.2 0.03 275));
+  /* Peacock: neutral information. */
+  --info: light-dark(oklch(0.46 0.08 220), oklch(0.78 0.08 215));
+  --info-foreground: light-dark(oklch(0.985 0.005 95), oklch(0.2 0.03 275));
 
   /* Lines and focus */
-  --border: light-dark(oklch(0.9 0 0), oklch(0.34 0 0));
-  --input: light-dark(oklch(0.84 0 0), oklch(0.42 0 0));
-  --ring: light-dark(oklch(0.45 0.13 250), oklch(0.75 0.12 250));
+  --border: light-dark(oklch(0.875 0.03 112), oklch(0.34 0.035 275));
+  --input: light-dark(oklch(0.6 0.035 275), oklch(0.58 0.035 275));
+  --ring: light-dark(oklch(0.42 0.15 274), var(--turmeric));
 
   /* Charts (score bars) */
-  --chart-1: light-dark(oklch(0.48 0.12 250), oklch(0.75 0.11 250));
-  --chart-track: light-dark(oklch(0.93 0 0), oklch(0.3 0 0));
+  --chart-1: light-dark(oklch(0.42 0.13 274), oklch(0.74 0.1 274));
+  --chart-track: light-dark(oklch(0.905 0.025 112), oklch(0.3 0.035 275));
 
-  /* App chrome */
-  --sidebar: light-dark(oklch(0.98 0 0), oklch(0.2 0 0));
-  --sidebar-foreground: var(--foreground);
-  --sidebar-accent: light-dark(oklch(0.94 0 0), oklch(0.28 0 0));
-  --sidebar-border: var(--border);
+  /* One fixed hue per topic, everywhere: turmeric, leaf, peacock, laterite, indigo-light. All at least 3:1 on the ground. */
+  --topic-1: light-dark(oklch(0.6 0.13 72), oklch(0.8 0.14 80));
+  --topic-2: light-dark(oklch(0.53 0.12 145), oklch(0.76 0.13 145));
+  --topic-3: light-dark(oklch(0.52 0.09 218), oklch(0.76 0.09 212));
+  --topic-4: light-dark(oklch(0.52 0.13 40), oklch(0.73 0.12 42));
+  --topic-5: light-dark(oklch(0.5 0.14 290), oklch(0.75 0.11 290));
+
+  /* Depth: one soft, offset shadow for floating layers */
+  --shadow-pop: 0 6px 18px -8px light-dark(oklch(0.24 0.06 275 / 0.35), oklch(0 0 0 / 0.6));
+
+  /* Muggu: dots and strokes on the ground (admin thumbnails) */
+  --muggu-dot: light-dark(oklch(0.72 0.03 275), oklch(0.5 0.035 275));
+  --muggu-stroke: var(--foreground);
+
+  /* App chrome: the indigo band and rail, rice-flour white on it */
+  --sidebar: var(--indigo);
+  --sidebar-foreground: var(--rice);
+  --sidebar-accent: var(--indigo-raised);
+  --sidebar-border: var(--indigo-line);
+}
+
+/*
+ * Inside the indigo chrome the role tokens flip, so ordinary components (ghost buttons, the timer, the
+ * proctoring indicator, the user menu trigger) read correctly on indigo without special cases.
+ */
+.chrome {
+  --background: var(--indigo);
+  --foreground: var(--rice);
+  --muted: var(--indigo-raised);
+  --muted-foreground: var(--rice-muted);
+  --secondary: var(--indigo-raised);
+  --secondary-foreground: var(--rice);
+  --accent: var(--indigo-raised);
+  --accent-foreground: var(--rice);
+  --border: var(--indigo-line);
+  --input: var(--rice-muted);
+  --ring: var(--turmeric);
+  --warning: var(--turmeric);
+  --info: oklch(0.85 0.07 215);
+  --success: oklch(0.85 0.11 145);
+  --destructive: oklch(0.82 0.09 22);
+  --muggu-dot: oklch(0.6 0.06 274);
+  --muggu-stroke: var(--rice);
+  background-color: var(--indigo);
+  color: var(--rice);
 }
 
 :root.light {
@@ -71,8 +142,11 @@
 
 @theme inline {
   --font-sans: var(--font-sans);
+  --font-brand: var(--font-brand);
   --font-mono: var(--font-mono);
   --spacing: var(--spacing);
+
+  --shadow-pop: var(--shadow-pop);
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -106,6 +180,14 @@
   --color-ring: var(--ring);
   --color-chart-1: var(--chart-1);
   --color-chart-track: var(--chart-track);
+  --color-topic-1: var(--topic-1);
+  --color-topic-2: var(--topic-2);
+  --color-topic-3: var(--topic-3);
+  --color-topic-4: var(--topic-4);
+  --color-topic-5: var(--topic-5);
+  --color-turmeric: var(--turmeric);
+  --color-indigo: var(--indigo);
+  --color-rice: var(--rice);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-accent: var(--sidebar-accent);

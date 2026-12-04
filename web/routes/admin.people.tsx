@@ -86,7 +86,7 @@ function PeoplePage() {
                 </TableCell>
                 <TableCell className="capitalize">{p.kind}</TableCell>
                 <TableCell className="text-right tabular-nums">{p.sessions}</TableCell>
-                <TableCell>{p.has_account ? <Badge variant="success">Has an account</Badge> : <Badge variant="outline">Link only</Badge>}</TableCell>
+                <TableCell>{p.has_account ? <Badge variant="info">Has an account</Badge> : <Badge variant="outline">Link only</Badge>}</TableCell>
                 <TableCell className="text-muted-foreground">{formatDate(p.created_at)}</TableCell>
                 <TableCell className="text-right">
                   {!p.has_account && can(me, "invitations.manage") && (

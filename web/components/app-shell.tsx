@@ -42,10 +42,11 @@ function NavLinks({ me, onNavigate }: { me: Me; onNavigate?: () => void }) {
             to={n.to}
             activeOptions={{ exact: !!n.exact }}
             onClick={onNavigate}
-            className="flex min-h-9 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-sidebar-foreground"
+            className="group flex min-h-9 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-sidebar-foreground"
           >
-            <n.icon className="size-4" aria-hidden />
+            <n.icon className="size-4 group-aria-[current=page]:text-turmeric" aria-hidden />
             {n.label}
+            <span aria-hidden className="ml-auto size-1.5 rounded-full bg-turmeric opacity-0 group-aria-[current=page]:opacity-100" />
           </Link>
         </li>
       ))}
@@ -58,7 +59,7 @@ export function AppShell({ me, children }: { me: Me; children: React.ReactNode }
   const [open, setOpen] = useState(false);
   return (
     <div className="flex min-h-dvh">
-      <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col gap-6 border-r border-sidebar-border bg-sidebar px-3 py-5 md:flex">
+      <aside className="chrome sticky top-0 hidden h-dvh w-60 shrink-0 flex-col gap-6 border-r border-sidebar-border bg-sidebar px-3 py-5 md:flex">
         <Brand to="/admin" className="px-2.5" />
         <nav aria-label="Console">
           <NavLinks me={me} />
@@ -79,7 +80,7 @@ export function AppShell({ me, children }: { me: Me; children: React.ReactNode }
         </main>
       </div>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="top-0 left-0 h-dvh max-h-dvh w-72 max-w-[85vw] translate-x-0 translate-y-0 rounded-none border-r p-4">
+        <DialogContent className="chrome top-0 left-0 h-dvh max-h-dvh w-72 max-w-[85vw] translate-x-0 translate-y-0 rounded-none border-r p-4">
           <DialogTitle className="sr-only">Navigation</DialogTitle>
           <DialogDescription className="sr-only">Console sections</DialogDescription>
           <Brand to="/admin" className="px-2.5" />

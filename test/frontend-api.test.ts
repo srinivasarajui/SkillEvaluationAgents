@@ -60,3 +60,30 @@ describe("dashboard", () => {
     expect((await req("/api/admin/dashboard", { cookie: u.cookie })).status).toBe(403);
   });
 });
+
+describe("muggu data", () => {
+  it("gives the take page a progress trail with no topics or scores", async () => {
+    const { token } = await setup({ test: { followups_enabled: false } });
+    let res = await taker.post(token, "/start");
+    expect(res.json.progress).toEqual({ planned: expect.any(Number), trail: [{ followup: false, state: "current" }] });
+    res = await taker.post(token, "/answer", { item_id: res.json.item.id, ...answerFor(res.json.item, true) });
+    if (res.json.item) {
+      expect(res.json.progress.trail.map((t: any) => t.state)).toEqual(["answered", "current"]);
+      expect(Object.keys(res.json.progress.trail[0]).sort()).toEqual(["followup", "state"]);
+    }
+    const current = await taker.get(token, "/current");
+    expect(current.json.progress === null || Array.isArray(current.json.progress.trail)).toBe(true);
+  });
+
+  it("gives the dashboard live sessions, an 8-week series and a trail per listed session", async () => {
+    const { token, sessionId } = await setup();
+    await taker.post(token, "/start");
+    const d = (await call("/api/admin/dashboard")).json;
+    expect(d.weekly).toHaveLength(8);
+    const row = d.live.find((l: any) => l.id === sessionId);
+    expect(row).toMatchObject({ test_title: expect.any(String), person_name: expect.any(String), max_questions: expect.any(Number) });
+    expect(d.trails[sessionId]).toEqual([
+      { topic_id: expect.any(String), topic: expect.any(String), difficulty: expect.any(Number), score: null, followup: false, state: "current" },
+    ]);
+  });
+});

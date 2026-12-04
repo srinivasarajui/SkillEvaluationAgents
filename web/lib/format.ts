@@ -83,14 +83,14 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
   ended: { label: "Finished", tone: "secondary" },
   // tests
   draft: { label: "Draft", tone: "warning" },
-  published: { label: "Published", tone: "success" },
+  published: { label: "Published", tone: "info" },
   archived: { label: "Archived", tone: "outline" },
   // questions
-  active: { label: "Active", tone: "success" },
+  active: { label: "Active", tone: "secondary" },
   retired: { label: "Retired", tone: "outline" },
   // invitations
   pending: { label: "Pending", tone: "info" },
-  accepted: { label: "Accepted", tone: "success" },
+  accepted: { label: "Accepted", tone: "secondary" },
   // items
   presented: { label: "Unanswered", tone: "outline" },
   answered: { label: "Answered", tone: "secondary" },

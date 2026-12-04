@@ -198,7 +198,7 @@ export function InviteForm({ testId }: { testId: string }) {
           </div>
         </form>
         {result && (
-          <Alert variant="success" aria-live="polite">
+          <Alert variant="info" aria-live="polite">
             <AlertTitle>
               {result.person.name} is invited ({result.delivery === "account" ? "with an account" : "private link"})
             </AlertTitle>
