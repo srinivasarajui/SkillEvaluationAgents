@@ -49,7 +49,15 @@ export function GenerateDialog({ topics, defaults, onClose, onGenerated }: { top
         }),
       ),
     onSuccess: (r, v) => {
-      toast(`${r.questions.length} draft question${r.questions.length === 1 ? "" : "s"} added. Review and activate them.`);
+      const flagged = r.questions.filter((q) => q.scope_check === "fail").length;
+      const replaced = r.rejected.length;
+      toast(
+        [
+          `${r.questions.length} draft question${r.questions.length === 1 ? "" : "s"} added. Review and activate them.`,
+          replaced ? `${replaced} went outside the scope and ${replaced === 1 ? "was" : "were"} written again.` : "",
+          flagged ? `${flagged} ${flagged === 1 ? "is" : "are"} marked out of scope.` : "",
+        ].filter(Boolean).join(" "),
+      );
       void queryClient.invalidateQueries({ queryKey: ["questions"] });
       void queryClient.invalidateQueries({ queryKey: ["topics"] });
       onGenerated(v.topic_id);

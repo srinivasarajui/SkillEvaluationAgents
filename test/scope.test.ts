@@ -5,9 +5,10 @@ import { gradeAnswer } from "../src/agents/grader";
 import { mockReport, writeReport, type ReportInput } from "../src/agents/reporter";
 import { judgeScope, mockJudge } from "../src/agents/scopeJudge";
 import {
-  buildVocabulary, codeCheck, detectMentions, inferItems, loadVocabulary, renderScope, resolveScope, rowToTerm, scopeCheck,
-  selectionFilter, type ScopeItemInput, type Vocabulary,
+  buildVocabulary, codeCheck, detectMentions, graderScope, inferItems, liveScope, loadVocabulary, renderScope, resolveScope, rowToTerm,
+  scopeCheck, selectionFilter, type ScopeItemInput, type Vocabulary,
 } from "../src/services/scope";
+import type { TestRow } from "../src/lib/types";
 import { SEED_TERMS } from "../src/services/scopeVocab";
 import { call, makeUser, ORIGIN, req, uniq } from "./helpers";
 
@@ -100,6 +101,7 @@ describe("code named-entity check", () => {
 
   it("flags unknown library-like names for the judge", () => {
     expect(detectMentions(V, field("Compare it with Foobar.js")).unknownNames.map((n) => n.name)).toEqual(["Foobar.js"]);
+    expect(detectMentions(V, field("Put it in index.js next to Node.js code")).unknownNames).toEqual([]);
   });
 });
 
@@ -472,5 +474,31 @@ describe("in-scope selection (FR-47)", () => {
     }
     expect(served).toEqual([good.json.question.prompt]);
     expect(res.json.status).toBe("ended");
+  });
+});
+
+describe("live items and follow-ups", () => {
+  it("generates live items inside the session scope and rejects a live item that leaves it", async () => {
+    const { topicId, subId } = await reactTopic();
+    const t = await call("/api/admin/tests", {
+      body: { title: uniq("Live"), source_mode: "ai_only", max_questions: 2, question_types: ["mcq_single"], topics: [{ topic_id: topicId, subtopic_ids: [subId] }] },
+    });
+    const testId = t.json.test.id;
+    await call(`/api/admin/tests/${testId}/publish`, { body: {} });
+    const test = await E.DB.prepare("SELECT * FROM tests WHERE id = ?").bind(testId).first<TestRow>();
+    const gate = await liveScope(E, test!, topicId);
+    expect(gate.block).toMatch(/NOT NAMED.*Zustand/);
+    const bad = await gate.check({ type: "mcq_single", prompt: "Which Zustand call creates a store?", options: ["create", "make", "build", "new"], correct: 0, difficulty: 3, focus: "knowledge", explanation: "" });
+    expect(bad.report.status).toBe("fail");
+    const fu = await graderScope(E, test!, topicId);
+    expect(await fu!.checkFollowup({ question: "Why not keep it in a Redux store?", rubric: "Names a trade-off." })).toBe(false);
+    expect(await fu!.checkFollowup({ question: "Why lift the state up here?", rubric: "Names a trade-off." })).toBe(true);
+
+    const inv = await call(`/api/admin/tests/${testId}/invitations`, { body: { name: "Tester", email: `${uniq("live").replace(/\s/g, "")}@example.com` } });
+    const res = await call(`/api/session/${inv.json.token}/start`, { body: {}, admin: false });
+    expect(res.json.item.prompt).not.toMatch(BANNED);
+    const row = await E.DB.prepare("SELECT q.scope_check FROM session_items si JOIN questions q ON q.id = si.question_id WHERE si.id = ?")
+      .bind(res.json.item.id).first<{ scope_check: string }>();
+    expect(row?.scope_check).toBe("pass");
   });
 });

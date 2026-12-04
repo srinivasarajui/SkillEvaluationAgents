@@ -17,6 +17,8 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { GenerateDialog } from "@/features/questions/generate-dialog";
 import { QuestionDialog } from "@/features/questions/question-dialog";
+import { RecheckScopeButton } from "@/features/scope/recheck-button";
+import { ScopeBadge } from "@/features/scope/scope-badge";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { FOCUS_LABELS, QUESTION_TYPES, SOURCE_LABELS, TYPE_LABELS } from "@/lib/format";
 import { can } from "@/lib/permissions";
@@ -81,6 +83,7 @@ function Bank() {
         actions={
           !noTopics && (
             <>
+              <RecheckScopeButton topicId={filters.subtopic_id ?? filters.topic_id} />
               <Button variant="outline" onClick={() => setDialog({ kind: "generate" })} disabled={!topics.isSuccess}>
                 <Sparkles aria-hidden /> Generate with AI
               </Button>
@@ -199,7 +202,10 @@ function Bank() {
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{String(q.difficulty)}</TableCell>
                 <TableCell>
-                  <StatusBadge status={q.status} />
+                  <span className="flex flex-wrap gap-1">
+                    <StatusBadge status={q.status} />
+                    <ScopeBadge status={q.scope_check} />
+                  </span>
                   <span className="mt-1 block text-xs text-muted-foreground">
                     {SOURCE_LABELS[q.source] ?? q.source} · used {q.times_used}×
                   </span>

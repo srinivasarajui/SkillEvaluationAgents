@@ -17,6 +17,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { TestScopePanel } from "@/features/scope/test-scope-panel";
 import { InviteForm } from "@/features/tests/invite-form";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { formatDate, formatScore, PURPOSE_LABELS, RECOMMENDATION_LABELS, SOURCE_MODE_LABELS, TYPE_LABELS, VISIBILITY_LABELS } from "@/lib/format";
@@ -160,6 +161,10 @@ function TestPage() {
             </dl>
           </CardContent>
         </Card>
+
+        {can(me, "tests.manage", "topics.manage", "questions.manage", "questions.review") && (
+          <TestScopePanel testId={testId} canEdit={isDraft && can(me, "tests.manage")} />
+        )}
 
         {t.status === "published" && can(me, "invitations.manage") && <InviteForm testId={testId} />}
         {isDraft && <p className="text-sm text-muted-foreground">Publish the test to invite people. After publishing it can no longer be edited.</p>}

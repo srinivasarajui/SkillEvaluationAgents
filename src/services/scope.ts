@@ -198,7 +198,8 @@ export function resolvePackage(vocab: Vocabulary, spec: string): string | null {
   return best?.termId ?? null;
 }
 
-const UNKNOWN_NAME = [/(?<![\w$@./-])([A-Za-z][\w-]*\.js)(?![\w$-])/g, /(?<![\w$@./-])(@[a-z0-9][\w-]*\/[a-z0-9][\w.-]*)/g];
+/** Library-like names: "Valtio.js" (capitalised, so file names such as index.js never count) and "@scope/pkg". */
+const UNKNOWN_NAME = [/(?<![\w$@./-])([A-Z][\w-]*\.js)(?![\w$-])/g, /(?<![\w$@./-])(@[a-z0-9][\w-]*\/[a-z0-9][\w.-]*)/g];
 
 export function detectMentions(vocab: Vocabulary, fields: Field[]): Detection {
   const mentions: Mention[] = [];
