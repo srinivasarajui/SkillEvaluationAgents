@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
 import { useState } from "react";
 import { Controller, useForm } from "react-hook-form";
@@ -12,10 +12,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
 import { api, ApiError, errorMessage, unwrap } from "@/lib/api";
 import { formatDate } from "@/lib/format";
+import { cohortsQuery, teamsQuery } from "@/lib/queries";
 
 const schema = z.object({
   name: z.string().trim().min(1, "Enter the person's name").max(200),
@@ -23,8 +25,18 @@ const schema = z.object({
   kind: z.enum(["candidate", "employee"]),
   delivery: z.enum(["link", "account"]),
   notify: z.boolean(),
+  /** "" uses the test's default cohort. */
+  cohort_id: z.string(),
+  /** "" keeps the person's current team. */
+  team_id: z.string(),
 });
 type Values = z.infer<typeof schema>;
+
+/** The request body: empty group choices are left out so the server applies its defaults. */
+export function inviteBody(v: Values) {
+  const { cohort_id, team_id, ...rest } = v;
+  return { ...rest, ...(cohort_id ? { cohort_id } : {}), ...(team_id ? { team_id } : {}) };
+}
 type Invited = InferResponseType<(typeof api.admin.tests)[":id"]["invitations"]["$post"], 201>;
 
 /**
@@ -34,12 +46,22 @@ type Invited = InferResponseType<(typeof api.admin.tests)[":id"]["invitations"][
 export function InviteForm({ testId }: { testId: string }) {
   const queryClient = useQueryClient();
   const [result, setResult] = useState<Invited | null>(null);
-  const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: { name: "", email: "", kind: "candidate", delivery: "link", notify: true } });
+  const form = useForm<Values>({
+    resolver: zodResolver(schema),
+    defaultValues: { name: "", email: "", kind: "candidate", delivery: "link", notify: true, cohort_id: "", team_id: "" },
+  });
+  const cohorts = useQuery(cohortsQuery);
+  const teams = useQuery(teamsQuery);
+  const activeCohorts = (cohorts.data?.cohorts ?? []).filter((c) => !c.archived);
+  const activeTeams = (teams.data?.teams ?? []).filter((t) => !t.archived);
   const invite = useMutation({
-    mutationFn: (v: Values) => unwrap(api.admin.tests[":id"].invitations.$post({ param: { id: testId }, json: v })),
+    mutationFn: (v: Values) => unwrap(api.admin.tests[":id"].invitations.$post({ param: { id: testId }, json: inviteBody(v) })),
     onSuccess: (r) => {
       setResult(r);
-      form.reset({ name: "", email: "", kind: form.getValues("kind"), delivery: form.getValues("delivery"), notify: form.getValues("notify") });
+      form.reset({
+        name: "", email: "", kind: form.getValues("kind"), delivery: form.getValues("delivery"), notify: form.getValues("notify"),
+        cohort_id: form.getValues("cohort_id"), team_id: "",
+      });
       void queryClient.invalidateQueries({ queryKey: ["tests", testId, "sessions"] });
       void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     },
@@ -103,6 +125,34 @@ export function InviteForm({ testId }: { testId: string }) {
               )}
             />
           </div>
+          {(activeCohorts.length > 0 || activeTeams.length > 0) && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              {activeCohorts.length > 0 && (
+                <Field label="Cohort" hint="The drive or batch this person belongs to. Questions are spread so a cohort sees varied ones." error={fieldErrors.cohort_id}>
+                  <NativeSelect {...form.register("cohort_id")}>
+                    <option value="">The test's default</option>
+                    {activeCohorts.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </Field>
+              )}
+              {activeTeams.length > 0 && (
+                <Field label="Team" hint="For employees. Choosing one also records it on the person." error={fieldErrors.team_id}>
+                  <NativeSelect {...form.register("team_id")}>
+                    <option value="">Their current team</option>
+                    {activeTeams.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </Field>
+              )}
+            </div>
+          )}
           <Controller
             control={form.control}
             name="notify"

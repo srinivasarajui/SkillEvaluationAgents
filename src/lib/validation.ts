@@ -99,6 +99,14 @@ const testFields = z.object({
   max_followups: z.number().int().min(0).max(3),
   report_visibility: z.enum(["evaluator", "candidate_summary", "candidate_full"]),
   topics: z.array(testTopic).min(1).max(20),
+  /** Share of items (from the 5th on) that may be a deliberate surprise; at most 20% (FR-61). */
+  surprise_rate: z.number().min(0).max(0.2),
+  /** LLM Calibrator for this test; null follows the AGENT_RUNTIME setting. */
+  agent_runtime: z.enum(["off", "on"]).nullable(),
+  /** Cohort used for invitations that don't name one. */
+  default_cohort_id: z.string().min(1).max(100).nullable(),
+  exposure_window_days: z.number().int().min(1).max(3650),
+  exposure_soft_cap: z.number().int().min(1).max(1000),
 });
 
 export const testCreate = testFields.extend({
@@ -112,6 +120,11 @@ export const testCreate = testFields.extend({
   followups_enabled: testFields.shape.followups_enabled.default(true),
   max_followups: testFields.shape.max_followups.default(1),
   report_visibility: testFields.shape.report_visibility.optional(),
+  surprise_rate: testFields.shape.surprise_rate.default(0.15),
+  agent_runtime: testFields.shape.agent_runtime.default(null),
+  default_cohort_id: testFields.shape.default_cohort_id.default(null),
+  exposure_window_days: testFields.shape.exposure_window_days.default(90),
+  exposure_soft_cap: testFields.shape.exposure_soft_cap.default(3),
 });
 export const testUpdate = testFields.partial();
 
@@ -125,7 +138,39 @@ export const inviteRequest = z.object({
   delivery: z.enum(["account", "link"]).optional(),
   /** Email the invitation (default true). The link is always returned to the admin as well. */
   notify: z.boolean().default(true),
+  /** Cohort (named drive or batch) for exposure control; defaults to the test's default cohort. */
+  cohort_id: z.string().min(1).max(100).nullish(),
+  /** Team for employees; defaults to the person's team. Setting it also records the person in that team. */
+  team_id: z.string().min(1).max(100).nullish(),
 });
+
+// ---- Cohorts and teams (exposure groups, FR-56..58) ------------------------------------------------
+const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "use YYYY-MM-DD");
+export const cohortCreate = z.object({
+  name: text(120).min(1),
+  kind: z.enum(["drive", "batch", "other"]).default("drive"),
+  description: text(1000).default(""),
+  starts_on: isoDay.nullish(),
+  ends_on: isoDay.nullish(),
+});
+export const cohortUpdate = z.object({
+  name: text(120).min(1).optional(),
+  kind: z.enum(["drive", "batch", "other"]).optional(),
+  description: text(1000).optional(),
+  starts_on: isoDay.nullish(),
+  ends_on: isoDay.nullish(),
+  archived: z.boolean().optional(),
+});
+export const teamCreate = z.object({
+  name: text(120).min(1),
+  description: text(1000).default(""),
+});
+export const teamUpdate = z.object({
+  name: text(120).min(1).optional(),
+  description: text(1000).optional(),
+  archived: z.boolean().optional(),
+});
+export const personTeam = z.object({ team_id: z.string().min(1).max(100).nullable() });
 
 export const itemOverride = z.object({
   score: z.number().min(0).max(1),

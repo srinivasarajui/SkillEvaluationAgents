@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { CalibrationLog, EndStateNotice, endKindLabel, ExposureInfo } from "@/features/sessions/lifecycle";
 import { api, errorMessage, requestJson, unwrap } from "@/lib/api";
 import { END_REASON_LABELS, FOCUS_LABELS, formatDateTime, formatPercent, TYPE_LABELS } from "@/lib/format";
 import { can } from "@/lib/permissions";
@@ -97,7 +98,7 @@ function SessionPage() {
         description={
           <>
             {person?.email} · {person?.kind} · started {formatDateTime(s.started_at)}
-            {s.end_reason ? ` · ${END_REASON_LABELS[s.end_reason] ?? s.end_reason}` : ""}
+            {s.end_kind ? ` · ${endKindLabel(s.end_kind)}` : s.end_reason ? ` · ${END_REASON_LABELS[s.end_reason] ?? s.end_reason}` : ""}
           </>
         }
         actions={
@@ -130,6 +131,7 @@ function SessionPage() {
             <AlertDescription>{s.error}</AlertDescription>
           </Alert>
         )}
+        <EndStateNotice session={s} items={d.items} />
         {person && !person.has_account && can(me, "invitations.manage") && <AccountCard personId={person.id} name={person.name} email={person.email} sessionId={sessionId} />}
         <Card>
           <CardContent>
@@ -137,6 +139,8 @@ function SessionPage() {
           </CardContent>
         </Card>
         <Evidence items={d.items} canReview={canReview && reEvaluable} sessionId={sessionId} />
+        <CalibrationLog calibration={d.calibration} items={d.items} />
+        <ExposureInfo exposure={d.exposure} session={s} items={d.items} />
         <Integrity events={d.events as { type: string; detail: string; occurred_at: string }[]} />
       </div>
       <AlertDialog open={confirmRegrade} onOpenChange={setConfirmRegrade}>

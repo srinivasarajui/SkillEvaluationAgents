@@ -43,7 +43,10 @@ export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationParams
       }
 
       const results = await step.do("compute-scores", DB_STEP, () => recomputeAndStore(db, sessionId));
-      const report = await step.do("write-report", AI_STEP, () => generateAndStoreReport(this.env, sessionId));
+      // A test ended early has no score, so no report is written (DECISIONS: ending a test early).
+      const report = results.unscored
+        ? { recommendation: null }
+        : await step.do("write-report", AI_STEP, () => generateAndStoreReport(this.env, sessionId));
       await step.do("finalize", DB_STEP, async () => {
         await db.prepare("UPDATE sessions SET status = 'evaluated', evaluated_at = ?, error = NULL WHERE id = ?").bind(nowIso(), sessionId).run();
         return true;

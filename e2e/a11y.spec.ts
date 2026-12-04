@@ -125,6 +125,6 @@ test.describe("phone width", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Question 1" })).toBeVisible();
     await expect(page.locator("pre")).toBeVisible();
     expect(await overflow()).toBeLessThanOrEqual(0);
-    await expect(page.getByRole("button", { name: "End assessment" })).toBeInViewport();
+    await expect(page.getByRole("button", { name: "End test" })).toBeInViewport();
   });
 });

@@ -21,6 +21,12 @@ export function evaluationState(status: SessionStatus): EvaluationState | null {
   return null;
 }
 export type EndReason = "finished_early" | "time_up" | "max_questions" | "exhausted";
+/**
+ * completed: the cap or the bank was reached; ended_early: the person chose "End test" (no score);
+ * time_up: time ran out while the person was active (scored as usual); left_without_finishing: time ran out
+ * after the person walked away (scored for staff only).
+ */
+export type EndKind = "completed" | "ended_early" | "time_up" | "left_without_finishing";
 export type Recommendation = "strong_yes" | "yes" | "lean_no" | "no";
 
 /* Canonical (bank) content and keys per type. Candidate-visible content vs. server-only key. */
@@ -77,6 +83,14 @@ export interface TestRow {
   status: "draft" | "published" | "archived";
   created_at: string;
   updated_at: string;
+  proctoring_level: "off" | "browser" | "camera";
+  /** Share of primary items from the 5th on that get a seeded surprise token (0–0.2). */
+  surprise_rate: number;
+  /** LLM Calibrator per test; null follows the AGENT_RUNTIME variable. */
+  agent_runtime: "off" | "shadow" | "on" | null;
+  default_cohort_id: string | null;
+  exposure_window_days: number;
+  exposure_soft_cap: number;
 }
 
 export interface TestTopicRow {
@@ -105,6 +119,16 @@ export interface SessionRow {
   created_at: string;
   delivery: "link" | "account";
   account_token_hash: string | null;
+  /** How the session ended, for people: see EndKind. */
+  end_kind: EndKind | null;
+  /** "default": the test's report visibility applies; "staff": scored, but only staff see it; "none": no score exists. */
+  score_visibility: "default" | "staff" | "none";
+  seed: string | null;
+  scoring_version: number;
+  last_activity_at: string | null;
+  ended_item_id: string | null;
+  cohort_id: string | null;
+  team_id: string | null;
 }
 
 export interface ItemRow {

@@ -18,6 +18,7 @@ import { Route as AcceptInviteTokenRouteImport } from './routes/accept-invite.$t
 import { Route as AdminIndexRouteImport } from './routes/admin.index'
 import { Route as AdminAgentsRouteImport } from './routes/admin.agents'
 import { Route as AdminBankRouteImport } from './routes/admin.bank'
+import { Route as AdminGroupsRouteImport } from './routes/admin.groups'
 import { Route as AdminPeopleRouteImport } from './routes/admin.people'
 import { Route as AdminQuestionsRouteImport } from './routes/admin.questions'
 import { Route as AdminRolesRouteImport } from './routes/admin.roles'
@@ -76,6 +77,11 @@ const AdminAgentsRoute = AdminAgentsRouteImport.update({
 const AdminBankRoute = AdminBankRouteImport.update({
   id: '/bank',
   path: '/bank',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminGroupsRoute = AdminGroupsRouteImport.update({
+  id: '/groups',
+  path: '/groups',
   getParentRoute: () => AdminRoute,
 } as any)
 const AdminPeopleRoute = AdminPeopleRouteImport.update({
@@ -157,6 +163,7 @@ export interface FileRoutesByFullPath {
   '/accept-invite/$token': typeof AcceptInviteTokenRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/bank': typeof AdminBankRoute
+  '/admin/groups': typeof AdminGroupsRoute
   '/admin/people': typeof AdminPeopleRoute
   '/admin/questions': typeof AdminQuestionsRoute
   '/admin/roles': typeof AdminRolesRoute
@@ -180,6 +187,7 @@ export interface FileRoutesByTo {
   '/accept-invite/$token': typeof AcceptInviteTokenRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/bank': typeof AdminBankRoute
+  '/admin/groups': typeof AdminGroupsRoute
   '/admin/people': typeof AdminPeopleRoute
   '/admin/questions': typeof AdminQuestionsRoute
   '/admin/roles': typeof AdminRolesRoute
@@ -206,6 +214,7 @@ export interface FileRoutesById {
   '/accept-invite/$token': typeof AcceptInviteTokenRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/bank': typeof AdminBankRoute
+  '/admin/groups': typeof AdminGroupsRoute
   '/admin/people': typeof AdminPeopleRoute
   '/admin/questions': typeof AdminQuestionsRoute
   '/admin/roles': typeof AdminRolesRoute
@@ -233,6 +242,7 @@ export interface FileRouteTypes {
     | '/accept-invite/$token'
     | '/admin/agents'
     | '/admin/bank'
+    | '/admin/groups'
     | '/admin/people'
     | '/admin/questions'
     | '/admin/roles'
@@ -256,6 +266,7 @@ export interface FileRouteTypes {
     | '/accept-invite/$token'
     | '/admin/agents'
     | '/admin/bank'
+    | '/admin/groups'
     | '/admin/people'
     | '/admin/questions'
     | '/admin/roles'
@@ -281,6 +292,7 @@ export interface FileRouteTypes {
     | '/accept-invite/$token'
     | '/admin/agents'
     | '/admin/bank'
+    | '/admin/groups'
     | '/admin/people'
     | '/admin/questions'
     | '/admin/roles'
@@ -373,6 +385,13 @@ declare module '@tanstack/react-router' {
       path: '/bank'
       fullPath: '/admin/bank'
       preLoaderRoute: typeof AdminBankRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/groups': {
+      id: '/admin/groups'
+      path: '/groups'
+      fullPath: '/admin/groups'
+      preLoaderRoute: typeof AdminGroupsRouteImport
       parentRoute: typeof AdminRoute
     }
     '/admin/people': {
@@ -479,6 +498,7 @@ declare module '@tanstack/react-router' {
 interface AdminRouteChildren {
   AdminAgentsRoute: typeof AdminAgentsRoute
   AdminBankRoute: typeof AdminBankRoute
+  AdminGroupsRoute: typeof AdminGroupsRoute
   AdminPeopleRoute: typeof AdminPeopleRoute
   AdminQuestionsRoute: typeof AdminQuestionsRoute
   AdminRolesRoute: typeof AdminRolesRoute
@@ -495,6 +515,7 @@ interface AdminRouteChildren {
 const AdminRouteChildren: AdminRouteChildren = {
   AdminAgentsRoute: AdminAgentsRoute,
   AdminBankRoute: AdminBankRoute,
+  AdminGroupsRoute: AdminGroupsRoute,
   AdminPeopleRoute: AdminPeopleRoute,
   AdminQuestionsRoute: AdminQuestionsRoute,
   AdminRolesRoute: AdminRolesRoute,

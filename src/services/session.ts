@@ -1,12 +1,17 @@
 import type { Env } from "../env";
+import { calibrate, calibratorRuntime, CALIBRATOR_PROMPT_VERSION, type CalibrationOutcome } from "../agents/calibrator";
 import { gradeAnswer } from "../agents/grader";
 import { generateQuestions } from "../agents/generator";
 import { autoGrade } from "../engine/autograde";
+import {
+  engineDecision, resolveDecision, servedEnvelope, type CalibratorState, type ResolvedTarget, type Surprise,
+} from "../engine/calibrate";
 import { present } from "../engine/present";
-import { selectNext, type AskedItem, type Target, type TopicPlan } from "../engine/select";
+import { draw, newSeed, rngFor } from "../engine/rng";
+import { firstTarget, usableTypes, type AskedItem, type Target, type TopicPlan } from "../engine/select";
 import { splitBody } from "../lib/questions";
 import {
-  AUTO_GRADED, type EndReason, type ItemRow, type QuestionRow, type QuestionType, type SessionRow, type TestRow,
+  AUTO_GRADED, type EndKind, type EndReason, type ItemRow, type QuestionRow, type QuestionType, type SessionRow, type TestRow,
   type TopicRow,
 } from "../lib/types";
 import { fail, newId, nowIso, parseJson } from "../lib/util";
@@ -63,29 +68,6 @@ const asAsked = (items: ItemRow[]): AskedItem[] =>
       score: i.status === "graded" ? i.score : null,
     }));
 
-/** Unused active bank question for a target (FR-18). `strict` keeps difficulty within ±1 and the exact type. */
-async function pickFromBank(db: D1Database, ctx: SessionCtx, target: Target, strict: boolean): Promise<QuestionRow | null> {
-  const plan = ctx.plans.find((p) => p.topicId === target.topicId)!;
-  const where = ["q.topic_id = ?", "q.status = 'active'", "q.id NOT IN (SELECT question_id FROM session_items WHERE session_id = ? AND question_id IS NOT NULL)"];
-  const binds: unknown[] = [target.topicId, ctx.session.id];
-  if (plan.subtopicIds.length) {
-    where.push(`(q.subtopic_id IS NULL OR q.subtopic_id IN (${plan.subtopicIds.map(() => "?").join(",")}))`);
-    binds.push(...plan.subtopicIds);
-  }
-  const allowed = parseJson<QuestionType[]>(ctx.test.question_types_json, []);
-  if (strict) {
-    where.push("q.type = ?", "ABS(q.difficulty - ?) <= 1");
-    binds.push(target.type, target.difficulty);
-  } else {
-    where.push(`q.type IN (${allowed.map(() => "?").join(",")})`);
-    binds.push(...allowed);
-  }
-  const sql = `SELECT q.* FROM questions q WHERE ${where.join(" AND ")}
-    ORDER BY (CASE WHEN q.type = ? THEN 0 ELSE 1 END), (CASE WHEN q.subtopic_id IS ? THEN 0 ELSE 1 END),
-             ABS(q.difficulty - ?), q.times_used, RANDOM() LIMIT 1`;
-  return db.prepare(sql).bind(...binds, target.type, target.subtopicId, target.difficulty).first<QuestionRow>();
-}
-
 /** Generate one question on the spot and add it to the bank as `ai_live` (FR-18). */
 async function generateLive(env: Env, ctx: SessionCtx, target: Target): Promise<QuestionRow | null> {
   const topic = ctx.topics.get(target.topicId)!;
@@ -111,24 +93,6 @@ async function generateLive(env: Env, ctx: SessionCtx, target: Target): Promise<
   return env.DB.prepare("SELECT * FROM questions WHERE id = ?").bind(id).first<QuestionRow>();
 }
 
-async function obtainQuestion(env: Env, ctx: SessionCtx, target: Target): Promise<QuestionRow | null> {
-  const mode = ctx.test.source_mode;
-  if (mode !== "ai_only") {
-    const hit = await pickFromBank(env.DB, ctx, target, true);
-    if (hit) return hit;
-  }
-  if (mode !== "bank_only") {
-    try {
-      const q = await generateLive(env, ctx, target);
-      if (q) return q;
-    } catch (e) {
-      console.error("live generation failed", e);
-    }
-  }
-  // ai_only means no bank questions at all, even when generation fails (the topic is then exhausted).
-  return mode === "ai_only" ? null : pickFromBank(env.DB, ctx, target, false);
-}
-
 async function insertItem(db: D1Database, sessionId: string, fields: Omit<ItemRow, "id" | "session_id" | "seq" | "status" | "response_json" | "score" | "feedback" | "confidence" | "graded_by" | "presented_at" | "answered_at" | "graded_at">): Promise<{ item: ItemRow; created: boolean }> {
   const id = newId("it");
   try {
@@ -149,53 +113,293 @@ async function insertItem(db: D1Database, sessionId: string, fields: Omit<ItemRo
   return { item: (await db.prepare("SELECT * FROM session_items WHERE id = ?").bind(id).first<ItemRow>())!, created: true };
 }
 
+// ---- Exposure-controlled selection (requirements §5.4, architecture §5) -------------------------------------
+
+export type ServedTier = "T1" | "T2" | "T3" | "T4" | "live";
+
+export interface Served {
+  question: QuestionRow;
+  tier: ServedTier;
+  /** Set when the pick had to leave the target: "type" (another allowed type) or "difficulty" (outside the envelope). */
+  widened: "type" | "difficulty" | null;
+}
+
+interface Candidate extends QuestionRow {
+  e_cohort: number;
+  e_team: number;
+  e_all: number;
+}
+
+/** Thrown when the per-person unique exposure index rejects an item (two sessions picked the same question). */
+class ExposureConflict extends Error {}
+
+const windowStart = (test: TestRow) => new Date(Date.now() - (test.exposure_window_days ?? 90) * 86_400_000).toISOString();
+
+/**
+ * Active bank questions this person has never seen, in the topic, of one type, at one of `difficulties`,
+ * with their exposure counts in the test's window for the session's cohort, team and everyone.
+ */
+async function candidates(db: D1Database, ctx: SessionCtx, topicId: string, type: QuestionType, difficulties: number[], exclude: Set<string>) {
+  if (!difficulties.length) return [];
+  const s = ctx.session;
+  const plan = ctx.plans.find((p) => p.topicId === topicId);
+  const where = [
+    "q.topic_id = ?", "q.status = 'active'", "q.type = ?", `q.difficulty IN (${difficulties.map(() => "?").join(",")})`,
+    "(q.rest_until IS NULL OR q.rest_until <= ?)",
+    "NOT EXISTS (SELECT 1 FROM exposures x WHERE x.person_id = ? AND x.question_id = q.id)",
+    "q.id NOT IN (SELECT question_id FROM session_items WHERE session_id = ? AND question_id IS NOT NULL)",
+  ];
+  const binds: unknown[] = [topicId, type, ...difficulties, nowIso(), s.person_id, s.id];
+  if (plan?.subtopicIds.length) {
+    where.push(`(q.subtopic_id IS NULL OR q.subtopic_id IN (${plan.subtopicIds.map(() => "?").join(",")}))`);
+    binds.push(...plan.subtopicIds);
+  }
+  if (exclude.size) {
+    where.push(`q.id NOT IN (${[...exclude].map(() => "?").join(",")})`);
+    binds.push(...exclude);
+  }
+  const since = windowStart(ctx.test);
+  const { results } = await db.prepare(
+    `SELECT q.*,
+       (SELECT COUNT(*) FROM exposures e WHERE e.question_id = q.id AND e.exposed_at >= ? AND e.cohort_id = ?) AS e_cohort,
+       (SELECT COUNT(*) FROM exposures e WHERE e.question_id = q.id AND e.exposed_at >= ? AND e.team_id = ?) AS e_team,
+       (SELECT COUNT(*) FROM exposures e WHERE e.question_id = q.id AND e.exposed_at >= ?) AS e_all
+     FROM questions q WHERE ${where.join(" AND ")} ORDER BY q.id LIMIT 300`,
+  ).bind(since, s.cohort_id, since, s.team_id, since, ...binds).all<Candidate>();
+  return results;
+}
+
+/**
+ * Pick from candidates by tier, then cost (architecture §5.3). Difficulty comes first, then exposure; every
+ * exposure term is capped, so exposure never outweighs difficulty. A missing cohort or team counts as 0.
+ */
+export function rankCandidates<C extends { id: string; difficulty: number; subtopic_id: string | null; e_cohort: number; e_team: number; e_all: number }>(
+  list: C[], target: { difficulty: number; subtopicId: string | null }, softCap: number, jitter: (id: string) => number,
+): { pick: C; tier: Exclude<ServedTier, "live">; cost: number } | null {
+  let best: { pick: C; tier: Exclude<ServedTier, "live">; cost: number; rank: number } | null = null;
+  const cap = Math.max(1, softCap);
+  for (const q of list) {
+    const under = q.e_cohort < cap && q.e_team < cap;
+    const exact = q.difficulty === target.difficulty;
+    const tier = under ? (exact ? "T1" : "T2") : exact ? "T3" : "T4";
+    const rank = Number(tier[1]);
+    const cost =
+      0.5 * (q.subtopic_id !== target.subtopicId ? 1 : 0) + Math.min(q.e_cohort, cap) / cap + Math.min(q.e_team, cap) / cap +
+      0.2 * Math.min(q.e_all / 40, 1) + 0.3 * jitter(q.id);
+    if (!best || rank < best.rank || (rank === best.rank && cost < best.cost)) best = { pick: q, tier, cost, rank };
+  }
+  return best && { pick: best.pick, tier: best.tier, cost: best.cost };
+}
+
+async function pickTiered(db: D1Database, ctx: SessionCtx, target: Target, type: QuestionType, difficulties: number[], exclude: Set<string>, seq: number) {
+  const list = await candidates(db, ctx, target.topicId, type, difficulties, exclude);
+  const seed = ctx.session.seed ?? ctx.session.id;
+  return rankCandidates(list, { difficulty: target.difficulty, subtopicId: target.subtopicId }, ctx.test.exposure_soft_cap ?? 3,
+    (id) => draw(seed, `exposure:${id}`, seq));
+}
+
+/**
+ * The served question for a final target. The test never stalls (FR-57): the target type's tiers T1–T4
+ * inside the envelope, then the other allowed types, then (hybrid, ai_only) a freshly written question,
+ * then (bank) the nearest other difficulty. null means the topic is exhausted.
+ */
+async function serveTarget(
+  env: Env, ctx: SessionCtx, target: Target, envelope: number[], exclude: Set<string>, seq: number, strict = false,
+): Promise<Served | null> {
+  const mode = ctx.test.source_mode;
+  const db = env.DB;
+  if (strict) {
+    // A choice that differs from the engine's (a surprise, or the agent's own) is served as chosen (G7: from the
+    // bank, or written fresh where the mode allows) or not at all; the engine's target is tried next.
+    const hit = mode === "ai_only" ? null : await pickTiered(db, ctx, target, target.type, envelope, exclude, seq);
+    if (hit) return { question: hit.pick, tier: hit.tier, widened: null };
+    if (mode === "bank_only") return null;
+    const q = await generateLive(env, ctx, target).catch((e) => (console.error("live generation failed", e), null));
+    return q && { question: q, tier: "live", widened: null };
+  }
+  const types = usableTypes(parseJson<QuestionType[]>(ctx.test.question_types_json, []), remainingMs(ctx.session)).filter((t) => t !== target.type);
+  if (mode !== "ai_only") {
+    const hit = await pickTiered(db, ctx, target, target.type, envelope, exclude, seq);
+    if (hit) return { question: hit.pick, tier: hit.tier, widened: null };
+    for (const type of types) {
+      const other = await pickTiered(db, ctx, target, type, envelope, exclude, seq);
+      if (other) return { question: other.pick, tier: other.tier, widened: "type" };
+    }
+  }
+  if (mode !== "bank_only") {
+    try {
+      const q = await generateLive(env, ctx, target);
+      if (q) return { question: q, tier: "live", widened: null };
+    } catch (e) {
+      console.error("live generation failed", e);
+    }
+  }
+  if (mode === "ai_only") return null;
+  const rest = [1, 2, 3, 4, 5].filter((d) => !envelope.includes(d)).sort((a, b) => Math.abs(a - target.difficulty) - Math.abs(b - target.difficulty));
+  for (const d of rest) {
+    for (const type of [target.type, ...types]) {
+      const far = await pickTiered(db, ctx, { ...target, difficulty: d }, type, [d], exclude, seq);
+      if (far) return { question: far.pick, tier: far.tier === "T1" || far.tier === "T2" ? "T2" : "T4", widened: "difficulty" };
+    }
+  }
+  return null;
+}
+
+type ItemFields = Omit<ItemRow, "id" | "session_id" | "seq" | "status" | "response_json" | "score" | "feedback" | "confidence" | "graded_by" | "presented_at" | "answered_at" | "graded_at" | "scoring_weight">;
+
+/** Open a primary item and record the exposure in one batch; the unique index enforces "never twice per person". */
+async function insertPrimary(db: D1Database, ctx: SessionCtx, q: QuestionRow, fields: ItemFields): Promise<{ item: ItemRow; created: boolean }> {
+  const id = newId("it");
+  const s = ctx.session;
+  try {
+    await db.batch([
+      db.prepare(
+        `INSERT INTO session_items (id, session_id, seq, question_id, parent_item_id, topic_id, subtopic_id, type, difficulty, focus,
+           prompt, content_json, answer_key_json, status)
+         VALUES (?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM session_items WHERE session_id = ?), ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 'presented')`,
+      ).bind(id, s.id, s.id, q.id, fields.topic_id, fields.subtopic_id, fields.type, fields.difficulty, fields.focus, fields.prompt,
+        fields.content_json, fields.answer_key_json),
+      db.prepare(
+        "INSERT INTO exposures (question_id, person_id, session_id, item_id, test_id, cohort_id, team_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      ).bind(q.id, s.person_id, s.id, id, s.test_id, s.cohort_id, s.team_id),
+      db.prepare("UPDATE questions SET times_used = times_used + 1 WHERE id = ?").bind(q.id),
+    ]);
+  } catch (e) {
+    // NFR-6: another request already opened an item — return that one.
+    const open = await db.prepare("SELECT * FROM session_items WHERE session_id = ? AND status = 'presented'").bind(s.id).first<ItemRow>();
+    if (open) return { item: open, created: false };
+    if (/exposures/i.test(e instanceof Error ? e.message : String(e))) throw new ExposureConflict(q.id);
+    throw e;
+  }
+  return { item: (await db.prepare("SELECT * FROM session_items WHERE id = ?").bind(id).first<ItemRow>())!, created: true };
+}
+
+/** Make sure the session has a seed (sessions started before seeds existed get one now). */
+async function ensureSeed(db: D1Database, s: SessionRow): Promise<string> {
+  if (s.seed) return s.seed;
+  await db.prepare("UPDATE sessions SET seed = ? WHERE id = ? AND seed IS NULL").bind(newSeed(), s.id).run();
+  const row = await db.prepare("SELECT seed FROM sessions WHERE id = ?").bind(s.id).first<{ seed: string }>();
+  s.seed = row!.seed;
+  return s.seed;
+}
+
 export type NextResult = { item: ItemRow } | { end: EndReason };
 
-/** Pick and open the next item (FR-16..18), or report why the session must end. */
+interface PlannedTarget {
+  target: ResolvedTarget;
+  /** Serve exactly (no widening, no live authoring) because a fallback plan follows. */
+  strict?: boolean;
+  envelope: number[];
+  outcome: CalibrationOutcome | null;
+  fallbackReason: string | null;
+}
+
+/** Pick and open the next item (FR-16..18, FR-56..63), or report why the session must end. */
 export async function openNextItem(env: Env, ctx: SessionCtx, items: ItemRow[]): Promise<NextResult> {
   const open = items.find((i) => i.status === "presented");
   if (open) return { item: open };
-  const primary = items.filter((i) => i.parent_item_id === null && i.status !== "skipped").length;
-  if (primary >= ctx.test.max_questions) return { end: "max_questions" };
+  const primary = items.filter((i) => i.parent_item_id === null && i.status !== "skipped");
+  if (primary.length >= ctx.test.max_questions) return { end: "max_questions" };
 
+  const seed = await ensureSeed(env.DB, ctx.session);
   const allowed = parseJson<QuestionType[]>(ctx.test.question_types_json, []);
   const exhausted = new Set<string>();
   const asked = asAsked(items);
-  for (let i = 0; i < ctx.plans.length; i++) {
-    const target = selectNext({
-      topics: ctx.plans,
-      allowedTypes: allowed,
-      startDifficulty: ctx.test.start_difficulty,
-      asked,
-      remainingMs: remainingMs(ctx.session),
-      exhaustedTopics: exhausted,
-    });
-    if (!target) break;
-    const q = await obtainQuestion(env, ctx, target);
-    if (!q) {
-      exhausted.add(target.topicId);
-      continue;
+  const seq = (items.reduce((m, i) => Math.max(m, i.seq), 0)) + 1;
+  const { results: past } = await env.DB.prepare("SELECT surprise FROM calibration_decisions WHERE session_id = ? ORDER BY seq")
+    .bind(ctx.session.id).all<{ surprise: Surprise | null }>();
+  const runtime = calibratorRuntime(env, ctx.test);
+
+  for (let i = 0; i <= ctx.plans.length; i++) {
+    const state: CalibratorState = {
+      seed, topics: ctx.plans, allowedTypes: allowed, startDifficulty: ctx.test.start_difficulty, asked,
+      remainingMs: remainingMs(ctx.session), maxQuestions: ctx.test.max_questions, exhaustedTopics: exhausted,
+      surpriseRate: ctx.test.surprise_rate ?? 0.15, pastSurprises: past.map((p) => p.surprise),
+    };
+    const plans: PlannedTarget[] = [];
+    if (!primary.length) {
+      const t = firstTarget(state, rngFor(seed, "first", 1));
+      if (!t) break;
+      plans.push({ target: { ...t, surprise: null }, envelope: servedEnvelope(null, { ...t, surprise: null }), outcome: null, fallbackReason: null });
+    } else {
+      const outcome = await calibrate(env, state, { runtime, sessionId: ctx.session.id });
+      if (!outcome) break;
+      const r = outcome.analysis.rec;
+      const t = outcome.target;
+      const strict = !!t.surprise || t.topicId !== r.topicId || t.subtopicId !== r.subtopicId || t.type !== r.type || t.difficulty !== r.difficulty;
+      plans.push({ target: outcome.target, envelope: servedEnvelope(outcome.analysis, outcome.target), outcome, fallbackReason: outcome.fallbackReason, strict });
+      // G7: a surprise or agent choice with no question to serve falls back to the engine's recommendation.
+      if (strict) {
+        const rec = resolveDecision(outcome.analysis, engineDecision(outcome.analysis, "Engine recommendation (nothing to serve for the Calibrator's choice)."));
+        plans.push({ target: rec, envelope: servedEnvelope(outcome.analysis, rec), outcome, fallbackReason: "guardrail:G7" });
+      }
     }
-    const shown = present(q.type, JSON.parse(q.content_json), JSON.parse(q.answer_key_json));
-    const { item, created } = await insertItem(env.DB, ctx.session.id, {
-      question_id: q.id,
-      parent_item_id: null,
-      topic_id: q.topic_id,
-      subtopic_id: q.subtopic_id,
-      type: q.type,
-      difficulty: q.difficulty,
-      focus: q.focus,
-      prompt: q.prompt,
-      content_json: JSON.stringify(shown.content),
-      answer_key_json: JSON.stringify(shown.key),
-    });
-    // insertItem returns another request's open item when it lost a race; only count questions actually shown.
-    if (created) {
-      await env.DB.prepare("UPDATE questions SET times_used = times_used + 1 WHERE id = ?").bind(q.id).run();
+
+    for (const plan of plans) {
+      const exclude = new Set<string>();
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const served = await serveTarget(env, ctx, plan.target, plan.envelope, exclude, seq, plan.strict);
+        if (!served) break;
+        const q = served.question;
+        const shown = present(q.type, JSON.parse(q.content_json), JSON.parse(q.answer_key_json), rngFor(seed, "present", seq));
+        let res: { item: ItemRow; created: boolean };
+        try {
+          res = await insertPrimary(env.DB, ctx, q, {
+            question_id: q.id, parent_item_id: null, topic_id: q.topic_id, subtopic_id: q.subtopic_id, type: q.type,
+            difficulty: q.difficulty, focus: q.focus, prompt: q.prompt,
+            content_json: JSON.stringify(shown.content), answer_key_json: JSON.stringify(shown.key),
+          });
+        } catch (e) {
+          if (e instanceof ExposureConflict) {
+            exclude.add(q.id); // another session of this person took it: select again without it
+            continue;
+          }
+          throw e;
+        }
+        if (res.created) await logDecision(env.DB, ctx.session.id, res.item, plan, served, primary.length === 0);
+        return { item: res.item };
+      }
     }
-    return { item };
+    exhausted.add(plans[0]!.target.topicId);
   }
   return { end: "exhausted" };
+}
+
+/** One calibration_decisions row per primary item (architecture §4.9). */
+async function logDecision(db: D1Database, sessionId: string, item: ItemRow, plan: PlannedTarget, served: Served, first: boolean) {
+  const o = plan.outcome;
+  const a = o?.analysis;
+  const t = plan.target;
+  const usedAgent = o?.source === "agent" && !plan.fallbackReason;
+  const reason = [
+    first ? "Random first question." : plan.fallbackReason === "guardrail:G7" ? "Engine recommendation: nothing to serve for the Calibrator's choice." : o?.decision.reason ?? "",
+    served.widened === "type" ? `No unseen ${t.type} question at this level; served ${served.question.type}.` : "",
+    served.widened === "difficulty" ? `No unseen question within one level of L${t.difficulty}; served L${served.question.difficulty}.` : "",
+    served.tier === "live" ? "Written for this session." : "",
+  ].filter(Boolean).join(" ");
+  try {
+    await db.prepare(
+      `INSERT OR REPLACE INTO calibration_decisions (session_id, seq, item_id, source, state_json, rec_json, envelope_json, agent_json, target_json,
+         surprise, reason, fallback_reason, violations_json, rng_json, served_question_id, served_difficulty, served_tier, model, prompt_version, latency_ms)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(
+      sessionId, item.seq, item.id, first ? "random" : usedAgent ? "agent" : "engine",
+      JSON.stringify(a ? { n: a.n, slots_left: a.slotsLeft, topics: a.stats } : { n: 1 }),
+      a ? JSON.stringify({ ...a.rec, rec_d: a.recD }) : null,
+      JSON.stringify({ served: plan.envelope }),
+      o?.agent ? JSON.stringify(o.agent) : null,
+      JSON.stringify({ topic_id: t.topicId, subtopic_id: t.subtopicId, type: t.type, difficulty: t.difficulty }),
+      plan.fallbackReason === "guardrail:G7" ? null : t.surprise,
+      reason || null,
+      plan.fallbackReason,
+      o?.violations.length ? JSON.stringify(o.violations) : null,
+      JSON.stringify({ surprise_draw: a?.tokenDraw ?? null, token: a?.token ?? false }),
+      served.question.id, served.question.difficulty, served.tier,
+      o?.model ?? null, o?.source === "agent" || o?.model ? CALIBRATOR_PROMPT_VERSION : null, o?.latencyMs ?? null,
+    ).run();
+  } catch (e) {
+    console.error("could not log the calibration decision", e);
+  }
 }
 
 export interface AnswerPayload {
@@ -294,6 +498,7 @@ export async function answerItem(env: Env, ctx: SessionCtx, itemId: string, payl
   ).bind(JSON.stringify(response), at, item.id).run();
   if (!upd.meta.changes) fail(409, "This question has already been answered");
   Object.assign(item, { status: "answered", response_json: JSON.stringify(response), answered_at: at });
+  await recordActivity(env.DB, ctx.session, at);
 
   let followup: { question: string; rubric: string } | null = null;
   if (AUTO_GRADED.has(item.type) && !item.parent_item_id) {
@@ -338,16 +543,51 @@ export async function answerItem(env: Env, ctx: SessionCtx, itemId: string, payl
   return openNextItem(env, ctx, await listItems(env.DB, ctx.session.id));
 }
 
+/** A person counts as away at time-up when nothing came from them (answer, heartbeat or event) in the last 2 minutes before the deadline. */
+export const ACTIVITY_WINDOW_MS = 2 * 60_000;
+
+/** Note that the person is here (an answer, a heartbeat or an integrity event). */
+export async function recordActivity(db: D1Database, session: SessionRow, at = nowIso()) {
+  await db.prepare("UPDATE sessions SET last_activity_at = ? WHERE id = ? AND status = 'in_progress'").bind(at, session.id).run();
+  session.last_activity_at = at;
+}
+
+/** True when the time ran out after the person walked away (closed the page or went idle). */
+export function walkedAway(s: Pick<SessionRow, "deadline_at" | "last_activity_at" | "started_at">): boolean {
+  if (!s.deadline_at) return false;
+  const last = s.last_activity_at ?? s.started_at;
+  if (!last) return true;
+  return Date.parse(last) < Date.parse(s.deadline_at) - ACTIVITY_WINDOW_MS;
+}
+
+/** How a session ends, and who may see its score (DECISIONS "Ending a test early, walking away, retakes"). */
+export function endKindFor(reason: EndReason, s: Pick<SessionRow, "deadline_at" | "last_activity_at" | "started_at">) {
+  let kind: EndKind;
+  if (reason === "finished_early") kind = "ended_early";
+  else if (reason === "time_up") kind = walkedAway(s) ? "left_without_finishing" : "time_up";
+  else kind = "completed";
+  const visibility = kind === "ended_early" ? "none" : kind === "left_without_finishing" ? "staff" : "default";
+  return { kind, visibility } as const;
+}
+
+/** Whether a session gets a 0–10 score at all: a test ended early with "End test" never does. */
+export const isScored = (s: Pick<SessionRow, "end_kind">) => s.end_kind !== "ended_early";
+
 /** Close an in-progress session and start the evaluation workflow. Idempotent. */
 export async function endSession(env: Env, session: SessionRow, reason: EndReason): Promise<boolean> {
   const at = nowIso();
-  const [, res] = await env.DB.batch([
+  const fresh = await env.DB.prepare("SELECT last_activity_at FROM sessions WHERE id = ?").bind(session.id).first<{ last_activity_at: string | null }>();
+  const { kind, visibility } = endKindFor(reason, { ...session, last_activity_at: fresh?.last_activity_at ?? session.last_activity_at });
+  const [res] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE sessions SET status = 'completed', ended_at = ?1, end_reason = ?2, end_kind = ?3, score_visibility = ?4,
+         ended_item_id = (SELECT id FROM session_items WHERE session_id = ?5 ORDER BY (status = 'presented') DESC, seq DESC LIMIT 1)
+       WHERE id = ?5 AND status = 'in_progress'`,
+    ).bind(at, reason, kind, visibility, session.id),
     env.DB.prepare("UPDATE session_items SET status = 'skipped' WHERE session_id = ? AND status = 'presented'").bind(session.id),
-    env.DB.prepare("UPDATE sessions SET status = 'completed', ended_at = ?, end_reason = ? WHERE id = ? AND status = 'in_progress'")
-      .bind(at, reason, session.id),
   ]);
   if (!res!.meta.changes) return false;
-  Object.assign(session, { status: "completed", ended_at: at, end_reason: reason });
+  Object.assign(session, { status: "completed", ended_at: at, end_reason: reason, end_kind: kind, score_visibility: visibility });
   try {
     await startEvaluation(env, session.id);
     session.status = "evaluating";

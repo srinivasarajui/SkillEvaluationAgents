@@ -15,6 +15,9 @@ import { ApiError, errorMessage } from "@/lib/api";
 import { QUESTION_TYPES, SOURCE_MODE_LABELS, TYPE_LABELS, VISIBILITY_LABELS } from "@/lib/format";
 import type { TestDetail, TopicTree } from "@/lib/queries";
 
+/** Allowed surprise rates (FR-61): the share of questions, from the 5th on, that may deliberately be easier or harder. */
+export const SURPRISE_RATES = ["0", "0.05", "0.1", "0.15", "0.2"] as const;
+
 const intIn = (min: number, max: number, what: string) =>
   z.string().regex(/^\d+$/, `Enter a whole number`).refine((v) => Number(v) >= min && Number(v) <= max, `${what} must be ${min} to ${max}`);
 
@@ -29,6 +32,7 @@ const schema = z
     question_types: z.array(z.enum(QUESTION_TYPES)).min(1, "Choose at least one question type"),
     source_mode: z.enum(["hybrid", "bank_only", "ai_only"]),
     max_followups: z.enum(["0", "1", "2", "3"]),
+    surprise_rate: z.enum(SURPRISE_RATES),
     report_visibility: z.enum(["", "evaluator", "candidate_summary", "candidate_full"]),
     topics: z.array(z.object({ topic_id: z.string(), selected: z.boolean(), weight: z.string(), subtopic_ids: z.array(z.string()) })),
   })
@@ -54,6 +58,7 @@ export function testFormDefaults(tree: TopicTree, test?: TestDetail): TestFormVa
     question_types: (test?.question_types as TestFormValues["question_types"] | undefined) ?? [...QUESTION_TYPES],
     source_mode: test?.source_mode ?? "hybrid",
     max_followups: String(test ? (test.followups_enabled ? test.max_followups : 0) : 1) as TestFormValues["max_followups"],
+    surprise_rate: (SURPRISE_RATES.find((r) => Number(r) === Number(test?.surprise_rate ?? 0.15)) ?? "0.15") as TestFormValues["surprise_rate"],
     report_visibility: test?.report_visibility ?? "",
     topics: tree.map((t) => ({
       topic_id: t.id,
@@ -77,6 +82,7 @@ export function toTestBody(v: TestFormValues) {
     source_mode: v.source_mode,
     followups_enabled: followups > 0,
     max_followups: followups,
+    surprise_rate: Number(v.surprise_rate),
     ...(v.report_visibility ? { report_visibility: v.report_visibility } : {}),
     topics: v.topics.filter((t) => t.selected).map((t) => ({ topic_id: t.topic_id, weight: Number(t.weight), subtopic_ids: t.subtopic_ids })),
   };
@@ -219,6 +225,15 @@ export function TestForm({ tree, test, submitLabel, onSubmit, cancelTo }: { tree
                 <option value="1">Up to 1 per question</option>
                 <option value="2">Up to 2 per question</option>
                 <option value="3">Up to 3 per question</option>
+              </NativeSelect>
+            </Field>
+            <Field label="Occasional surprises" hint="Now and then, from the 5th question, a question a little easier or harder than expected. It never changes how the score is worked out.">
+              <NativeSelect {...form.register("surprise_rate")}>
+                {SURPRISE_RATES.map((r) => (
+                  <option key={r} value={r}>
+                    {r === "0" ? "None" : `About ${Math.round(Number(r) * 100)}% of questions`}
+                  </option>
+                ))}
               </NativeSelect>
             </Field>
             <Field label="Report visible to the person">

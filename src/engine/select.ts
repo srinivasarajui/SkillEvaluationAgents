@@ -102,3 +102,49 @@ export function selectNext(input: SelectInput): Target | null {
 
   return { topicId: topic.topicId, subtopicId, difficulty, type };
 }
+
+// ---- v0.3 engine: per-topic recommendation and the random first item (architecture §4.1, §4.2) -------------
+
+export const clampDifficulty = (d: number) => Math.min(5, Math.max(1, Math.round(d)));
+
+/** Coding needs at least 8 minutes left; if nothing else is allowed, coding is dropped rather than served. */
+export function usableTypes(allowed: QuestionType[], remaining: number): QuestionType[] {
+  const types = allowed.filter((t) => t !== "coding" || remaining >= CODING_MIN_REMAINING_MS);
+  return types.length ? types : allowed.filter((t) => t !== "coding");
+}
+
+/** rec_d for every topic: the start difficulty before any scored item, then round(θ + 0.3), clamped to 1–5. */
+export function recommendedDifficulties(topics: TopicPlan[], asked: AskedItem[], start: number): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const t of topics) {
+    const obs = observationsFor(asked, t.topicId);
+    out[t.topicId] = obs.length ? clampDifficulty(estimateAbility(obs, start).theta + 0.3) : start;
+  }
+  return out;
+}
+
+/** Weighted pick; items with weight ≤ 0 are never chosen unless every weight is 0. */
+export function weightedPick<T>(items: T[], weight: (x: T) => number, rnd: () => number): T {
+  const total = items.reduce((a, x) => a + Math.max(0, weight(x)), 0);
+  if (total <= 0) return items[Math.floor(rnd() * items.length)]!;
+  let r = rnd() * total;
+  for (const x of items) {
+    r -= Math.max(0, weight(x));
+    if (r < 0) return x;
+  }
+  return items[items.length - 1]!;
+}
+
+/** The random first item (FR-59): weighted topic, uniform sub-topic, weighted type, start + δ with δ ∈ {−1, 0, +1} at {0.25, 0.5, 0.25}. */
+export function firstTarget(input: Omit<SelectInput, "asked" | "random">, rnd: () => number): Target | null {
+  const candidates = input.topics.filter((t) => !input.exhaustedTopics?.has(t.topicId));
+  if (!candidates.length) return null;
+  const types = usableTypes(input.allowedTypes, input.remainingMs);
+  if (!types.length) return null;
+  const topic = weightedPick(candidates, (t) => t.weight, rnd);
+  const subtopicId = topic.subtopicIds.length ? topic.subtopicIds[Math.floor(rnd() * topic.subtopicIds.length)]! : null;
+  const type = weightedPick(types, (t) => TYPE_WEIGHTS[t], rnd);
+  const r = rnd();
+  const delta = r < 0.25 ? -1 : r < 0.75 ? 0 : 1;
+  return { topicId: topic.topicId, subtopicId, type, difficulty: clampDifficulty(input.startDifficulty + delta) };
+}

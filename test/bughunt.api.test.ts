@@ -369,8 +369,7 @@ describe("admin console rules", () => {
   });
 
   // KNOWN BUG: publish counts every bank question in the topic, ignoring the sub-topics the test selected.
-  // it.fails passes while the bug exists; when it is fixed, change it back to it().
-  it.fails("bank-only publish requires active questions in the selected sub-topics", async () => {
+  it("bank-only publish requires active questions in the selected sub-topics", async () => {
     const t = await call("/api/admin/topics", { body: { name: uniq("Bank") } });
     const s1 = await call("/api/admin/topics", { body: { name: "One", parent_id: t.json.topic.id } });
     const s2 = await call("/api/admin/topics", { body: { name: "Two", parent_id: t.json.topic.id } });
@@ -470,7 +469,7 @@ describe("admin console rules", () => {
 
 describe("more edge cases", () => {
   // KNOWN BUG (same cause): such a test publishes, and every session ends at once with zero questions.
-  it.fails("bank-only test whose selected sub-topics have no questions still gives the person questions", async () => {
+  it("bank-only test whose selected sub-topics have no questions still gives the person questions", async () => {
     const t = await call("/api/admin/topics", { body: { name: uniq("Bank2") } });
     const s1 = await call("/api/admin/topics", { body: { name: "One", parent_id: t.json.topic.id } });
     const s2 = await call("/api/admin/topics", { body: { name: "Two", parent_id: t.json.topic.id } });
@@ -479,7 +478,7 @@ describe("more edge cases", () => {
     });
     const test = await call("/api/admin/tests", { body: { title: "x", source_mode: "bank_only", topics: [{ topic_id: t.json.topic.id, subtopic_ids: [s2.json.topic.id] }] } });
     const pub = await call(`/api/admin/tests/${test.json.test.id}/publish`, { body: {} });
-    if (pub.status === 409) return; // fixed at publish time: the test passes, so it.fails flags it for promotion
+    if (pub.status === 409) return; // refused at publish time, so nobody can be invited to it
     const inv = await call(`/api/admin/tests/${test.json.test.id}/invitations`, { body: { name: "Al", email: `${uniq("a").replace(/\s/g, "")}@example.com` } });
     const res = await taker.post(inv.json.token, "/start");
     expect(res.json.item, "the person got no questions at all").not.toBeNull();
@@ -523,9 +522,9 @@ describe("more edge cases", () => {
   });
 
   it("the taker's report endpoint says 'not ready' while evaluation runs", async () => {
-    const { token } = await setup({ test: { purpose: "internal" } });
-    await taker.post(token, "/start");
-    await taker.post(token, "/finish");
+    const { token } = await setup({ test: { purpose: "internal", max_questions: 1, question_types: ["mcq_single"] } });
+    const s = await taker.post(token, "/start");
+    await taker.post(token, "/answer", { item_id: s.json.item.id, ...answerFor(s.json.item, true) });
     const r = await taker.get(token, "/report");
     expect([200, 202]).toContain(r.status);
     if (r.status === 202) expect(r.json.ready).toBe(false);

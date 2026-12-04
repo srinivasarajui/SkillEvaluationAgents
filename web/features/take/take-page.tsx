@@ -14,9 +14,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { api, ApiError, errorMessage, unwrap } from "@/lib/api";
-import { END_REASON_LABELS, TYPE_LABELS } from "@/lib/format";
+import { TYPE_LABELS } from "@/lib/format";
 import { type PendingReport, reportDelayed, reportRefetchInterval } from "@/lib/report-status";
 import { AnswerInput } from "./answer-input";
+import { END_TEST_COPY, finishedCopy } from "./finish";
+import { useHeartbeat } from "./heartbeat";
 import { useIntegritySignals } from "./integrity";
 import { Timer } from "./timer";
 import { type Answer, answerPayload, initialAnswer, isEmptyAnswer, type TakeInfo, type TakeState } from "./types";
@@ -197,6 +199,7 @@ function Runner({ token, info }: { token: string; info: TakeInfo }) {
   const shownId = useRef<string | null>(null);
 
   useIntegritySignals(token, !!item);
+  useHeartbeat(token, !!item);
 
   const ended = useCallback(() => queryClient.invalidateQueries({ queryKey: ["take", token], exact: true }), [queryClient, token]);
 
@@ -312,7 +315,7 @@ function Runner({ token, info }: { token: string; info: TakeInfo }) {
             {submit.isPending ? (aiGraded ? "Reviewing your answer. This can take a few seconds." : "Saving your answer.") : ""}
           </p>
           <Button variant="ghost" className="ml-auto" disabled={busy} onClick={() => setConfirmFinish(true)}>
-            End assessment
+            End test
           </Button>
         </div>
       </form>
@@ -332,12 +335,12 @@ function Runner({ token, info }: { token: string; info: TakeInfo }) {
       <AlertDialog open={confirmFinish} onOpenChange={setConfirmFinish}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>End the assessment now?</AlertDialogTitle>
-            <AlertDialogDescription>Your answers so far are submitted. The remaining time won't be used, and you can't continue later.</AlertDialogDescription>
+            <AlertDialogTitle>{END_TEST_COPY.title}</AlertDialogTitle>
+            <AlertDialogDescription>{END_TEST_COPY.body}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Keep going</AlertDialogCancel>
-            <AlertDialogAction onClick={() => finish.mutate()}>End assessment</AlertDialogAction>
+            <AlertDialogCancel>{END_TEST_COPY.cancel}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => finish.mutate()}>{END_TEST_COPY.confirm}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -347,19 +350,17 @@ function Runner({ token, info }: { token: string; info: TakeInfo }) {
 
 // ---- Finished: report and the optional account -----------------------------------------------------------
 function Finished({ token, info }: { token: string; info: TakeInfo }) {
-  const why = (info.end_reason && END_REASON_LABELS[info.end_reason]) || "";
+  const copy = finishedCopy({ end_kind: info.end_kind, results_shared: info.results_shared, report_available_to_you: info.test.report_available_to_you });
   return (
     <TakeShell title={info.test.title}>
       <div className="grid gap-8 [&>*]:min-w-0">
         <div className="grid gap-2">
-          <h1 className="text-2xl font-semibold tracking-tight">Thank you. Your assessment is complete.</h1>
-          <p className="text-muted-foreground">
-            {why ? `${why}. ` : ""}Your answers have been submitted for evaluation.
-          </p>
+          <h1 className="text-2xl font-semibold tracking-tight">{copy.title}</h1>
+          <p className="text-muted-foreground">{copy.body}</p>
         </div>
-        {info.test.report_available_to_you ? (
+        {copy.showReport ? (
           <TakerReport token={token} />
-        ) : (
+        ) : info.end_kind === "ended_early" ? null : (
           <p>The evaluation team will share the results with you.</p>
         )}
         {!info.has_account && <AccountOffer token={token} />}

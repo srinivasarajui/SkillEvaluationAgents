@@ -157,17 +157,23 @@ describe("end-to-end adaptive evaluation (mock agents)", () => {
       difficulties.push(it!.difficulty);
       res = await call(`/api/session/${token}/answer`, { body: { item_id: res.json.item.id, ...answerFor(res.json.item, false) }, admin: false });
     }
-    expect(difficulties[0]).toBe(3);
+    // The first question is random around the start level (FR-59); wrong answers then bring the level down.
+    expect(Math.abs(difficulties[0]! - 3)).toBeLessThanOrEqual(1);
     expect(difficulties[3]).toBeLessThan(3);
 
     const fin = await call(`/api/session/${token}/finish`, { body: {}, admin: false });
-    expect(fin.json).toMatchObject({ status: "ended", end_reason: "finished_early" });
+    expect(fin.json).toMatchObject({ status: "ended", end_reason: "finished_early", end_kind: "ended_early", results_shared: false });
     await waitForStatus(inv.json.session_id, "evaluated");
     // hiring test: taker can't see the report
     expect((await call(`/api/session/${token}/report`, { admin: false })).status).toBe(403);
+    // Ending early gives no score at all; staff still see the answers and where it stopped.
     const d = await call(`/api/admin/sessions/${inv.json.session_id}`);
-    expect(d.json.overall_score).toBeLessThan(4);
-    expect(d.json.items.find((i: any) => i.status === "skipped")).toBeDefined();
+    expect(d.json.overall_score).toBeNull();
+    expect(d.json.topic_scores).toEqual([]);
+    expect(d.json.report).toBeNull();
+    expect(d.json.session).toMatchObject({ end_kind: "ended_early", score_visibility: "none" });
+    expect(d.json.items.filter((i: any) => i.status === "graded")).toHaveLength(4);
+    expect(d.json.items.find((i: any) => i.status === "skipped")?.id).toBe(d.json.session.ended_item_id);
   });
 
   it("asks interview-style follow-ups after open answers", async () => {
