@@ -148,7 +148,7 @@ if (mode === "local") {
     console.log(`  ${role.padEnd(24)} username ${u.username.padEnd(9)} password ${u.password}`);
   }
   console.log("Sample test: 'Sample: JavaScript and SQL basics' (published), with an invitation for Asha.");
-  console.log(`Asha's private link: http://localhost:8787/take.html#${LOCAL_SAMPLE_TOKEN}`);
+  console.log(`Asha's private link: http://localhost:8787/take#${LOCAL_SAMPLE_TOKEN}`);
 } else {
   console.log(`Seeded the Admin user "${process.env.SEED_ADMIN_USERNAME}" in the remote database (skipped if that email or username already existed).`);
 }

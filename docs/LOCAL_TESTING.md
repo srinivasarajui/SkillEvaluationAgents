@@ -9,10 +9,11 @@ A hands-on script for trying the app as an **admin** and as a **test taker**, us
 ```
 ADMIN_API_KEY=my-local-key
 BETTER_AUTH_SECRET=any-long-random-string-for-local-dev
-LLM_DEFAULT=mock:mock
 ```
 
-Reset the local database (optional; deletes all local data), apply the schema, create the seeded users, and start the app with the scheduled-job test hook:
+`BETTER_AUTH_SECRET` signs the session cookies. Without it, sign-in answers "Sign-in is not configured" under `npm run dev`; `npm run dev:offline` falls back to a local-only value. `dev:offline` always uses the fake agents (`mock:mock`).
+
+Reset the local database (optional; deletes all local data), apply the schema, create the seeded users, and start the app:
 
 ```bash
 rm -rf .wrangler/state/v3/d1
@@ -27,12 +28,12 @@ npm run db:seed:local
 ```
 
 ```bash
-npm run dev:offline -- --test-scheduled
+npm run dev:offline
 ```
 
-No Cloudflare login is needed. Emails are not sent locally: each one is printed in the terminal running the app, with its link.
+No Cloudflare login is needed. Emails are not sent locally: each one is printed in the terminal running the app, with its link, and every invitation also shows its link on screen to copy.
 
-Admin console: `http://localhost:8787/admin.html`. Use a separate private/incognito window for the test taker, so the two roles never share a browser tab.
+Sign in at `http://localhost:8787/login`. Staff land on the console (`/admin`), participants on My tests (`/me`). Use a separate private/incognito window for the test taker, so the two roles never share cookies.
 
 ## Seeded users
 
@@ -44,7 +45,7 @@ Admin console: `http://localhost:8787/admin.html`. Use a separate private/incogn
 | Ravi Reviewer | `reviewer` | `ardhamaindha-reviewer` | Custom **Reviewer** role: `dashboard.view`, `sessions.view`, `sessions.review` |
 | Asha Employee | `asha` | `ardhamaindha-asha` | Participant: sees only her own tests |
 
-It also creates the topics *JavaScript* and *SQL*, a published internal test **Sample: JavaScript and SQL basics** (10 minutes, 6 questions), and an invitation to it for Asha. The seed prints Asha's private link, which stays the same across seeds. Running the seed again leaves existing users and data alone.
+It also creates the topics *JavaScript* and *SQL*, a published internal test **Sample: JavaScript and SQL basics** (10 minutes, 6 questions), and an invitation to it for Asha. The seed prints Asha's private link (`/take#…`), which stays the same across seeds. Running the seed again leaves existing users and data alone.
 
 For a remote database, `npm run db:seed:remote` creates one Admin from `SEED_ADMIN_EMAIL`, `SEED_ADMIN_USERNAME` and `SEED_ADMIN_PASSWORD` (12+ characters), and nothing else.
 
@@ -65,24 +66,25 @@ Written, coding and follow-up answers are scored by keyword overlap. Any score b
 
 ## 1. Admin: set up a test
 
-1. Open the admin console, go to **Settings**, paste `my-local-key`, and save. ✅ The home view loads.
-2. **Topics:** add `React` with sub-topics `Hooks` and `State management`, then add `PostgreSQL`. ✅ Both appear; adding `react` again shows a "already exists" error.
-3. **Question bank:** choose React / Hooks, type *Written answer*, click **Generate**. ✅ Draft questions appear. Click **Activate** on one.
-4. **Tests:** create a test: title `Frontend engineer`, purpose *Internal*, 10 minutes, max 6 questions, tick both topics, keep all question types and follow-ups on. ✅ It opens in *draft*.
-5. Click **Publish**. ✅ Status becomes *published* and an **Invite someone** form appears.
-6. Invite `Asha`, `asha@example.com`. ✅ A private link appears **once**. Copy it.
+1. Sign in as `admin` / `ardhamaindha-admin`. ✅ The **Dashboard** shows this week's activity, sessions in progress, average scores by topic, recent sessions and anything flagged for review.
+2. **Topics:** add `React` with sub-topics `Hooks` and `State management`, then add `PostgreSQL`. ✅ Both appear; adding `react` again shows an "already exists" error.
+3. **Question bank:** filter to React / Hooks, choose **Generate with AI**, type *Written answer*. ✅ Draft questions appear. **Activate** one (row actions menu). **New question** opens a form for each question type.
+4. **Tests → New test:** title `Frontend engineer`, purpose *Internal*, 10 minutes, max 6 questions, tick both topics, keep all question types and follow-ups on, **Create draft**. ✅ It opens as *Draft*.
+5. Click **Publish** and confirm. ✅ Status becomes *Published* and the **Invite someone** form appears.
+6. Invite `Casey`, `casey@example.com`, *Candidate*, *Private link only*. ✅ The private link appears **once**, with a Copy button. Copy it.
 
 ## 2. Test taker: a strong run
 
-1. Open the link in the private window. ✅ Intro shows Asha's name, the topics, sub-topics, time limit and question types.
-2. Click **Start**. ✅ Question 1 appears with a countdown.
-3. Answer every question **correctly** (table above). ✅ After correct answers, the difficulty rises; you can confirm this later in the admin view.
-4. After the last question: ✅ "assessment is complete". Within a few seconds the report appears (internal tests show the full report to the taker).
+1. Open the link in the private window. ✅ Intro shows Casey's name, the topics, sub-topics, time limit and question types.
+2. Click **Start the assessment**. ✅ Question 1 appears with the time left. The timer stays calm: near the end it says "nearly done", never red or flashing.
+3. Answer every question **correctly** (table above). Everything works from the keyboard: arrow keys in choices, a select per matching item, **Move up / Move down** buttons for ordering, and in the code editor Tab indents (press Esc, then Tab, to leave it). ✅ After correct answers, the difficulty rises; you can confirm this later in the admin view.
+4. After the last question: ✅ "Your assessment is complete". Within a few seconds the report appears (internal tests show the full report to the taker), plus an offer to create an account.
 
 ## 3. Admin: review the result
 
-1. Back in the admin console, open the test, then click **Open** on Asha's session. ✅ Overall score and level, per-topic scores with ± error, every question with the answer given, the score and who graded it (*auto* or *ai*), plus the full report.
-2. Override one item: type a score (0–100) and save. ✅ It is tagged *human*, and the overall score updates.
+1. Back in the console, open the test, then click Casey's name in **Sessions**. ✅ Overall score and level, per-topic scores with ± error, every question with the answer given, the score and who graded it (*auto* or *ai*), the full report and integrity signals.
+2. **Override** one item: type a score (0–100) and save. ✅ It is tagged *human*, and the overall score updates.
+3. **Give them an account** on the session page. ✅ An account invitation link to copy; after accepting it, Casey sees this test under My tests.
 
 ## 4. More scenarios to try
 
@@ -93,10 +95,14 @@ Written, coding and follow-up answers are scored by keyword overlap. Any score b
 | 4.3 | Create a test with follow-ups **off** and repeat 4.2 | No follow-up |
 | 4.4 | Click **Finish** early on the first question | Session ends as *finished early*; the open question is marked skipped |
 | 4.5 | Create a *Hiring* test, finish it as a taker | The taker sees no report (hiring tests are evaluator-only by default) |
-| 4.6 | Invite someone, then **Revoke** before they start | Starting the test fails with "This invitation has been revoked" |
+| 4.6 | Invite someone, then **Revoke** (session actions menu) before they start | Their link shows "This invitation has been revoked" |
 | 4.7 | Start a test, reload the page mid-test | Same question and same remaining time come back |
 | 4.8 | Open the same link in two tabs and answer in one | The other tab gets "already answered" and moves on after refresh |
 | 4.9 | Start a 5-minute test and walk away for 6 minutes, then run the scheduled job (below) | Session closes as *time up* and is evaluated |
+| 4.13 | Sign in as `reviewer` | Only Dashboard, Tests and Test takers in the menu; sessions open, but no edit or invite buttons |
+| 4.14 | Sign in as `asha` | My tests with the sample test; finish it and open its report from there |
+| 4.15 | **Users → Invite staff**, choose the Reviewer role, then open the link in a private window | Choose a username and password; you land on the console with Reviewer permissions |
+| 4.16 | **Roles**: open the Admin role | Read-only; it can't be edited or deleted. A new role shows the permission catalog grouped and explained |
 | 4.10 | Admin → session → **Re-evaluate** (or **Re-grade**) | Scores and report are recomputed; human overrides are kept |
 | 4.11 | Edit a published test | Not allowed; only drafts can be edited |
 | 4.12 | Create a *Bank only* test whose sub-topic has no active questions, publish, invite and start | **Known bug:** it publishes, and the taker gets zero questions |
@@ -104,12 +110,12 @@ Written, coding and follow-up answers are scored by keyword overlap. Any score b
 Run the scheduled job (closes timed-out sessions, expires old invitations) without waiting 5 minutes:
 
 ```bash
-curl "http://localhost:8787/__scheduled?cron=*/5+*+*+*+*"
+curl "http://localhost:8787/cdn-cgi/local/scheduled?cron=*/5+*+*+*+*"
 ```
 
 ## 5. Sign-in, roles and accounts (API)
 
-The legacy admin console (`admin.html`) still uses the API key; the new frontend adds sign-in screens. Until then, try the accounts with `curl`. A cookie file plays the browser.
+Everything below can be done in the app; these `curl` checks show the API rules directly. A cookie file plays the browser.
 
 Sign in as the admin and see who you are:
 
@@ -158,14 +164,23 @@ npx wrangler d1 execute skill-eval-db --local --command "SELECT seq, type, diffi
 npm test
 ```
 
-172 tests: engine, model adapter, providers, end-to-end flows, the bug-hunting suites (`test/bughunt.*.test.ts`), and accounts:
+198 tests in two projects. **worker** (176, in the Workers runtime): engine, model adapter, providers, end-to-end flows, the bug-hunting suites (`test/bughunt.*.test.ts`), and accounts:
 - `test/auth.test.ts`: sign-in, invite-only rules, invitations (accept, expiry, reuse), suspension, CSRF, the admin key
 - `test/rbac.test.ts`: every staff route per permission, roles, no escalation, the last-Admin guard
 - `test/participants.test.ts`: account vs link delivery, My tests, report visibility, link-to-account conversion
 - `test/client.test.ts`: the typed `hc<AppType>` client and the mailer fallback
+- `test/frontend-api.test.ts`: sign-in options, `has_account` on the test intro, the dashboard aggregates
 
-Two tests are marked as expected failures for the known bug in 4.12.
+Two tests are marked as expected failures for the known bug in 4.12. **web** (22, jsdom): answer inputs, timer announcements, formatting, the Markdown renderer, navigation by permission.
+
+Browser tests, on a fresh database of their own (`.wrangler/e2e`, port 8791), so your local data is untouched:
+
+```bash
+npm run test:e2e
+```
+
+The smoke test signs in as the admin, creates and publishes a test, invites a link-only candidate, takes the test in a second browser context and opens the result. axe checks WCAG 2.2 AA on `/login`, `/take`, `/admin` and the other pages. It uses the installed Google Chrome (`PW_CHANNEL=chromium` for Playwright's own Chromium).
 
 ## 8. Real AI instead of the fake agents
 
-Remove `LLM_DEFAULT=mock:mock` from `.dev.vars`, run `npx wrangler login`, then `npm run dev`. Questions, grading and reports now come from Workers AI (this can cost money), so the answer table above no longer applies.
+Make sure `.dev.vars` has no `LLM_DEFAULT=mock:mock`, run `npx wrangler login`, then `npm run dev`. Questions, grading and reports now come from Workers AI (this can cost money), so the answer table above no longer applies.

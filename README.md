@@ -1,6 +1,6 @@
-# Skill Evaluation Agents
+# Ardhamaindha? by Vasista
 
-Adaptive technical evaluations conducted by AI agents, running entirely on Cloudflare.
+Adaptive technical evaluations conducted by AI agents, running entirely on Cloudflare. ("Ardhamaindha?" is Telugu for "Got it?")
 
 You choose the technologies, topics and sub-topics. The agents run a timed, adaptive test:
 - They pick each question at the right difficulty.
@@ -15,7 +15,7 @@ The full requirements are in [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md).
 
 | Piece | Cloudflare product |
 |-------|--------------------|
-| API + admin console + test page | Workers (Hono) + static assets (`public/`) |
+| API, staff console, My tests and the test page | One Worker: Hono API (`src/`) + React app (`web/`) served as static assets |
 | Data: topics, question bank, tests, sessions, results | D1 |
 | AI agents (Question Generator, Grader/Interviewer, Report Writer) | Workers AI by default; other providers through AI Gateway |
 | Post-session grading and report, with retries | Workflows |
@@ -76,7 +76,25 @@ Accounts are **invite-only**. Nobody can sign themselves up, by password or by S
 
 **Participant API:** `GET /api/me` (who am I, kind, permissions), `GET /api/me/sessions` (my tests, each with a start/continue link), `GET /api/me/sessions/:id/report` (as the test's report visibility allows).
 
-The frontend can call the API with typed requests: `hc<AppType>()` from `hono/client`, with `AppType` exported from `src/index.ts`.
+The React app calls the API with typed requests: `hc<AppType>()` from `hono/client`, with `AppType` exported from `src/index.ts`.
+
+## The web app
+
+Served by the same Worker as the API (same origin, so cookies and the CSRF check just work).
+
+| Path | Who | What |
+|------|-----|------|
+| `/login` | everyone | Username or email + password. Google / Microsoft buttons appear only when the server has them configured (`GET /api/sign-in-options`). |
+| `/accept-invite#<token>` | invitees | Choose a username and password (or use SSO) to accept an account invitation. |
+| `/take#<token>` | test takers | Intro, the timed test (every question type, keyboard operable), follow-ups, then the report as the test's visibility allows, and an optional "create an account". |
+| `/me` | participants | My tests: upcoming, in progress, finished, with report links. |
+| `/admin` | staff | Dashboard, tests, question bank, topics, test takers, sessions (scores, overrides, re-evaluate, integrity), users and roles. Navigation and actions show only what the user's permissions allow. |
+
+`/take/<token>` and `/accept-invite/<token>` work too, and older `/take.html#<token>`, `/admin.html` and `/my-tests` links are redirected. Tokens stay in the URL fragment, so they never reach server logs.
+
+**Stack:** Vite 8 with `@cloudflare/vite-plugin` (one Worker; `/api/*` runs the Worker first, everything else is the single-page app), React 19, TanStack Router (file routes in `web/routes/`) and TanStack Query, shadcn/ui components on Radix with Tailwind CSS v4 and lucide icons, react-hook-form + zod 4.
+
+**Design tokens:** every colour, radius, font and spacing value is a CSS variable in [`web/styles/theme.css`](web/styles/theme.css), with light and dark values. Components use only these tokens. The app targets WCAG 2.2 AA; the timer stays calm (no red, no flashing) and announces 10, 5 and 1 minutes left politely to screen readers.
 
 ## AI models: the adapter
 
@@ -115,7 +133,7 @@ npm install
 cp .dev.vars.example .dev.vars
 ```
 
-Then edit `.dev.vars`: set `BETTER_AUTH_SECRET` (any long random string) and `ADMIN_API_KEY`, and add `LLM_DEFAULT=mock:mock` to work offline.
+Then edit `.dev.vars`: set `BETTER_AUTH_SECRET` (any long random string) and `ADMIN_API_KEY`. Node 22.12 or newer is required (`.nvmrc`).
 
 ```bash
 npm run db:migrate:local
@@ -127,7 +145,7 @@ Create the local users and a sample test (usernames and passwords are in [`docs/
 npm run db:seed:local
 ```
 
-To run offline with the mock agents (no Cloudflare login needed):
+To run offline (no Cloudflare login needed): no remote bindings, the mock agents, emails printed to the terminal, and a local-only auth secret if `.dev.vars` has none:
 
 ```bash
 npm run dev:offline
@@ -139,9 +157,24 @@ To use real Workers AI instead (needs `wrangler login`):
 npm run dev
 ```
 
-Then open:
-- `http://localhost:8787/admin.html`: enter your `ADMIN_API_KEY`, add topics, build the question bank, create and publish a test, and invite someone. (This console still uses the API key; sign-in screens come with the new frontend. The sign-in API is usable today, see `docs/LOCAL_TESTING.md`.)
-- The invitation link (`/take.html#<token>`): take the test.
+Then open `http://localhost:8787/login` and sign in as `admin` / `ardhamaindha-admin`. Create and publish a test, invite someone, and open the private link (`/take#<token>`) in a private window. Every invitation shows its link to copy, so no email setup is needed.
+
+Run the scheduled job (closes timed-out sessions, expires invitations) on demand while `vite dev` runs:
+
+```bash
+curl "http://localhost:8787/cdn-cgi/local/scheduled?cron=*/5+*+*+*+*"
+```
+
+| Script | Does |
+|--------|------|
+| `npm run dev` | Vite dev server with the Worker and hot reload, port 8787 (`PORT` to change) |
+| `npm run dev:offline` | The same, offline (`CF_OFFLINE=1`) |
+| `npm run build` | Production build of the Worker and the app into `dist/` |
+| `npm run preview` | Serve the production build locally (`CF_OFFLINE=1 npm run preview` without a Cloudflare login) |
+| `npm run deploy` | `vite build && wrangler deploy` |
+| `npm run typecheck` | Worker, tests, web app and tooling (TypeScript project references) |
+| `npm test` | Vitest: Worker tests (in the Workers runtime) and web component tests (jsdom) |
+| `npm run test:e2e` | Playwright smoke and accessibility tests (below) |
 
 ## Tests
 
@@ -153,14 +186,28 @@ npm test
 npm run typecheck
 ```
 
-The tests run inside the Workers runtime (Vitest + Miniflare) with D1, Workflows and the mock agents. They cover:
+`npm test` runs two Vitest projects. The **worker** tests run inside the Workers runtime (Miniflare) with D1, Workflows and the mock agents. They cover:
 - The engine: auto-grading, shuffling, the ability estimate and question selection
 - The model adapter, plus Workers AI and AI Gateway request shapes
 - End-to-end flows: adaptive difficulty, follow-ups, reports, overrides and access control
 - Accounts: sign-in, invite-only rules (no sign-up, SSO refusal), invitations (accept, expiry, reuse), CSRF, the admin key
 - Roles and permissions: every staff route per permission, role CRUD, no escalation, the last-Admin guard
 - Participants: account vs link delivery, My tests, report visibility, link-to-account conversion
-- The typed client (`hc<AppType>`)
+- The typed client (`hc<AppType>`), and the API additions the web app uses (sign-in options, the dashboard)
+
+The **web** tests (jsdom + Testing Library) cover the answer inputs (keyboard ordering, matching, the code editor's Tab handling), the timer announcements, answer payloads, formatting, safe redirects, the Markdown renderer and permission-based navigation.
+
+**Browser tests** (Playwright + axe-core):
+
+```bash
+npm run test:e2e
+```
+
+This starts `vite dev` in offline E2E mode on port 8791 with a fresh, seeded database in `.wrangler/e2e`, then:
+- Smoke: the seeded admin signs in, creates and publishes a test, invites a link-only candidate; the candidate takes it in a second browser context; the admin opens the evaluated result.
+- WCAG 2.2 AA checks (axe) on `/login`, `/take`, `/admin` (light and dark), every staff page, `/me`, and the test pages during the smoke run; plus a phone-width layout check.
+
+It uses the installed Google Chrome. To use Playwright's Chromium instead: `npx playwright install chromium`, then `PW_CHANNEL=chromium npm run test:e2e`.
 
 ## Deploy
 
@@ -184,7 +231,7 @@ Optionally, a break-glass / automation key:
 npx wrangler secret put ADMIN_API_KEY
 ```
 
-Set `AUTH_BASE_URL` in `wrangler.jsonc` to the app's public origin, then:
+Set `AUTH_BASE_URL` in `wrangler.jsonc` to the app's public origin, then build and deploy the Worker with the app:
 
 ```bash
 npm run deploy
@@ -204,7 +251,7 @@ Optional settings:
 | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` | secrets | "Sign in with Microsoft". Redirect URI: `<AUTH_BASE_URL>/api/auth/callback/microsoft`. Set `MICROSOFT_TENANT_ID` to your tenant to allow only your organisation |
 | `RESEND_API_KEY` + `MAIL_FROM` | secret + var | Send invitation emails through Resend |
 | `send_email` binding `EMAIL` + `MAIL_FROM` | wrangler.jsonc | Send through Cloudflare Email Service (Workers Paid, onboarded domain) |
-| `TRUSTED_ORIGINS` | var | Other origins allowed to call the API with cookies |
+| `TRUSTED_ORIGINS` | var | Other origins allowed to call the API with cookies (not needed for the bundled app) |
 | AI Gateway | `AI_GATEWAY_ID` + provider secrets above | Other model providers |
 
 Password sign-in hashes with scrypt, which takes about 90 ms of CPU: that needs the Workers Paid plan (the Free plan allows 10 ms). Without Paid, use SSO only.
@@ -229,6 +276,16 @@ src/
   workflows/            EvaluationWorkflow (post-session)
 migrations/             D1 schema
 scripts/seed.mjs        Seed users (db:seed:local / db:seed:remote)
-public/                 Admin console and test page (plain HTML/JS)
-test/                   Vitest suites
+scripts/e2e-server.mjs  Fresh database + dev server for the Playwright tests
+web/
+  main.tsx              App entry: router, query client
+  routes/               File routes (TanStack Router); routeTree.gen.ts is generated
+  features/             Bigger screens: take/ (test taker), questions/, tests/, accept-invite
+  components/ui/        shadcn/ui components
+  components/           App components: shell, states, report view, score bar, copy field
+  lib/                  Typed API client, queries, auth, formatting, guards
+  styles/theme.css      Design tokens (light and dark)
+test/                   Worker tests (Vitest)
+e2e/                    Playwright smoke and accessibility tests
+index.html, vite.config.ts, tsconfig.*.json
 ```

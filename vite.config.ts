@@ -16,7 +16,12 @@ export default defineConfig(({ command }) => {
   const e2e = process.env.E2E === "1";
   const offline = e2e || process.env.CF_OFFLINE === "1";
   const devVars: Record<string, string> = {};
-  if (command === "serve" && offline) devVars.LLM_DEFAULT = "mock:mock";
+  if (command === "serve" && offline) {
+    devVars.LLM_DEFAULT = "mock:mock";
+    // A local-only signing secret so sign-in works out of the box offline. BETTER_AUTH_SECRET in .dev.vars
+    // takes precedence, and none of this applies to `vite build` (deployments use `wrangler secret put`).
+    devVars.BETTER_AUTH_SECRET = "local-offline-dev-only-secret-0123456789abcdef";
+  }
   if (command === "serve" && e2e) {
     // Test-only values for the throwaway e2e database; never used outside `npm run test:e2e`.
     devVars.BETTER_AUTH_SECRET = "e2e-only-secret-not-for-production-0123456789";
