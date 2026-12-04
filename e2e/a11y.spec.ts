@@ -121,6 +121,7 @@ test.describe("phone width", () => {
     expect(await overflow()).toBeLessThanOrEqual(0);
 
     await page.goto(new URL(invite.url as string).pathname + new URL(invite.url as string).hash);
+    await page.getByRole("checkbox", { name: /I agree/ }).click();
     await page.getByRole("button", { name: "Start the assessment" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Question 1" })).toBeVisible();
     await expect(page.locator("pre")).toBeVisible();

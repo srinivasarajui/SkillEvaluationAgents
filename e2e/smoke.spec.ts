@@ -42,7 +42,11 @@ test("admin creates a test, a candidate takes it by link, the admin opens the re
   await taker.goto(new URL(link).pathname + new URL(link).hash);
   await expect(taker.getByRole("heading", { level: 1, name: `Hello ${candidate.name}` })).toBeVisible();
   await expectAccessible(taker, "/take (intro)");
+  // Hiring tests default to Browser proctoring: the notice needs the person's agreement before Start.
+  await expect(taker.getByRole("button", { name: "Start the assessment" })).toBeDisabled();
+  await taker.getByRole("checkbox", { name: /I agree/ }).click();
   await taker.getByRole("button", { name: "Start the assessment" }).click();
+  await expect(taker.getByText("Proctoring on")).toBeVisible();
 
   const done = taker.getByRole("heading", { level: 1, name: /assessment is complete/ });
   let previous = "";

@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
+import { ProctoringOverrideFields } from "@/features/proctoring/level-field";
 import { api, ApiError, errorMessage, unwrap } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 
@@ -23,6 +24,11 @@ const schema = z.object({
   kind: z.enum(["candidate", "employee"]),
   delivery: z.enum(["link", "account"]),
   notify: z.boolean(),
+  proctoring_level: z.enum(["", "off", "browser", "camera"]),
+  proctoring_override_reason: z.string().trim().max(500),
+}).refine((v) => !v.proctoring_level || !!v.proctoring_override_reason, {
+  path: ["proctoring_override_reason"],
+  message: "Give a reason for changing the proctoring level",
 });
 type Values = z.infer<typeof schema>;
 type Invited = InferResponseType<(typeof api.admin.tests)[":id"]["invitations"]["$post"], 201>;
@@ -34,12 +40,19 @@ type Invited = InferResponseType<(typeof api.admin.tests)[":id"]["invitations"][
 export function InviteForm({ testId }: { testId: string }) {
   const queryClient = useQueryClient();
   const [result, setResult] = useState<Invited | null>(null);
-  const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: { name: "", email: "", kind: "candidate", delivery: "link", notify: true } });
+  const form = useForm<Values>({
+    resolver: zodResolver(schema),
+    defaultValues: { name: "", email: "", kind: "candidate", delivery: "link", notify: true, proctoring_level: "", proctoring_override_reason: "" },
+  });
   const invite = useMutation({
-    mutationFn: (v: Values) => unwrap(api.admin.tests[":id"].invitations.$post({ param: { id: testId }, json: v })),
+    mutationFn: ({ proctoring_level, proctoring_override_reason, ...v }: Values) =>
+      unwrap(api.admin.tests[":id"].invitations.$post({
+        param: { id: testId },
+        json: { ...v, ...(proctoring_level ? { proctoring_level, proctoring_override_reason } : {}) },
+      })),
     onSuccess: (r) => {
       setResult(r);
-      form.reset({ name: "", email: "", kind: form.getValues("kind"), delivery: form.getValues("delivery"), notify: form.getValues("notify") });
+      form.reset({ name: "", email: "", kind: form.getValues("kind"), delivery: form.getValues("delivery"), notify: form.getValues("notify"), proctoring_level: "", proctoring_override_reason: "" });
       void queryClient.invalidateQueries({ queryKey: ["tests", testId, "sessions"] });
       void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     },
@@ -103,6 +116,13 @@ export function InviteForm({ testId }: { testId: string }) {
               )}
             />
           </div>
+          <ProctoringOverrideFields
+            testId={testId}
+            level={form.watch("proctoring_level")}
+            levelField={form.register("proctoring_level")}
+            reasonField={form.register("proctoring_override_reason")}
+            reasonError={errors.proctoring_override_reason?.message ?? fieldErrors.proctoring_override_reason}
+          />
           <Controller
             control={form.control}
             name="notify"

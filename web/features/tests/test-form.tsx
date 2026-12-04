@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
+import { ProctoringLevelField } from "@/features/proctoring/level-field";
 import { ApiError, errorMessage } from "@/lib/api";
 import { QUESTION_TYPES, SOURCE_MODE_LABELS, TYPE_LABELS, VISIBILITY_LABELS } from "@/lib/format";
 import type { TestDetail, TopicTree } from "@/lib/queries";
@@ -30,6 +31,7 @@ const schema = z
     source_mode: z.enum(["hybrid", "bank_only", "ai_only"]),
     max_followups: z.enum(["0", "1", "2", "3"]),
     report_visibility: z.enum(["", "evaluator", "candidate_summary", "candidate_full"]),
+    proctoring_level: z.enum(["", "off", "browser", "camera"]),
     topics: z.array(z.object({ topic_id: z.string(), selected: z.boolean(), weight: z.string(), subtopic_ids: z.array(z.string()) })),
   })
   .superRefine((v, ctx) => {
@@ -55,6 +57,7 @@ export function testFormDefaults(tree: TopicTree, test?: TestDetail): TestFormVa
     source_mode: test?.source_mode ?? "hybrid",
     max_followups: String(test ? (test.followups_enabled ? test.max_followups : 0) : 1) as TestFormValues["max_followups"],
     report_visibility: test?.report_visibility ?? "",
+    proctoring_level: ((test as { proctoring_level?: TestFormValues["proctoring_level"] } | undefined)?.proctoring_level ?? ""),
     topics: tree.map((t) => ({
       topic_id: t.id,
       selected: picked.has(t.id),
@@ -78,6 +81,7 @@ export function toTestBody(v: TestFormValues) {
     followups_enabled: followups > 0,
     max_followups: followups,
     ...(v.report_visibility ? { report_visibility: v.report_visibility } : {}),
+    ...(v.proctoring_level ? { proctoring_level: v.proctoring_level } : {}),
     topics: v.topics.filter((t) => t.selected).map((t) => ({ topic_id: t.topic_id, weight: Number(t.weight), subtopic_ids: t.subtopic_ids })),
   };
 }
@@ -90,6 +94,7 @@ export function TestForm({ tree, test, submitLabel, onSubmit, cancelTo }: { tree
   const topics = form.watch("topics");
   const purpose = form.watch("purpose");
   const types = form.watch("question_types");
+  const proctoringLevel = form.watch("proctoring_level");
   const fieldErrors = save.error instanceof ApiError ? save.error.fieldErrors() : {};
 
   return (
@@ -231,6 +236,7 @@ export function TestForm({ tree, test, submitLabel, onSubmit, cancelTo }: { tree
                 ))}
               </NativeSelect>
             </Field>
+            <ProctoringLevelField register={form.register("proctoring_level")} value={proctoringLevel} purpose={purpose} allowDefault={!test} error={fieldErrors.proctoring_level} />
           </div>
           <Controller
             control={form.control}

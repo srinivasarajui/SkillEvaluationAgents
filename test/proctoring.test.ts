@@ -303,6 +303,20 @@ describe("the taker's own summary", () => {
     expect(r.json).toEqual({ level: "browser", lines: ["Left the test tab or window once, 4 s in total."], snapshots: 0 });
   });
 
+  it("is shown to the signed-in person under My tests, and to nobody else", async () => {
+    const { token, sessionId } = await live("browser");
+    await taker.post(token, "/finish");
+    const owner = await makeUser({ kind: "participant" });
+    const other = await makeUser({ kind: "participant" });
+    await env.DB.prepare("UPDATE sessions SET person_id = (SELECT id FROM people WHERE user_id = ?) WHERE id = ?").bind(owner.id, sessionId).run();
+    const path = `/api/proctoring/me/sessions/${sessionId}/summary`;
+    expect((await req(path)).status).toBe(401);
+    expect((await req(path, { cookie: other.cookie })).status).toBe(404);
+    const mine = await req(path, { cookie: owner.cookie });
+    expect(mine.status).toBe(200);
+    expect(mine.json).toEqual({ level: "browser", lines: [], snapshots: 0 });
+  });
+
   it("is not shown when the evaluation team shares results", async () => {
     const { token } = await live("browser", { test: { report_visibility: "evaluator" } });
     await taker.post(token, "/finish");
