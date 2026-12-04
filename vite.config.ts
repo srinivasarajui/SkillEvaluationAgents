@@ -27,6 +27,8 @@ export default defineConfig(({ command }) => {
     devVars.BETTER_AUTH_SECRET = "e2e-only-secret-not-for-production-0123456789";
     devVars.AUTH_RATE_LIMIT = "off";
   }
+  // Lets you try the sign-in video locally: LOGIN_VIDEO_URL=... npm run dev:offline (or set it in .dev.vars).
+  if (command === "serve" && process.env.LOGIN_VIDEO_URL) devVars.LOGIN_VIDEO_URL = process.env.LOGIN_VIDEO_URL;
   return {
     plugins: [
       tanstackRouter({

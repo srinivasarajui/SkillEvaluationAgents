@@ -7,7 +7,7 @@ describe("sign-in options", () => {
   it("is public and reports which SSO providers are configured (none in tests)", async () => {
     const r = await req("/api/sign-in-options");
     expect(r.status).toBe(200);
-    expect(r.json).toEqual({ password: true, sso: { google: false, microsoft: false }, configured: true });
+    expect(r.json).toEqual({ password: true, sso: { google: false, microsoft: false }, configured: true, login_video: null, login_video_caption: null });
   });
 });
 

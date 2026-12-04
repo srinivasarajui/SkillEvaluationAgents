@@ -6,6 +6,7 @@ import { z } from "zod";
 import { Field } from "@/components/field";
 import { usePageTitle } from "@/components/page";
 import { PublicLayout } from "@/components/public-layout";
+import { LoginVideo } from "@/features/login-video";
 import { SsoButtons } from "@/components/sso-buttons";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -49,9 +50,11 @@ function LoginPage() {
     },
   });
   const { errors } = form.formState;
+  const video = options.data?.login_video ?? null;
   return (
-    <PublicLayout>
-      <Card className="mt-6 sm:mt-12">
+    <PublicLayout className={video ? "max-w-5xl" : undefined}>
+      <div className={video ? "mt-6 grid items-start gap-8 sm:mt-12 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]" : undefined}>
+      <Card className={video ? undefined : "mt-6 sm:mt-12"}>
         <CardHeader>
           <CardTitle as="h1" className="text-2xl">
             Sign in
@@ -93,6 +96,8 @@ function LoginPage() {
           </p>
         </CardContent>
       </Card>
+      {video && <LoginVideo video={video} caption={options.data?.login_video_caption} />}
+      </div>
     </PublicLayout>
   );
 }

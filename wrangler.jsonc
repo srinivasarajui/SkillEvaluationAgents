@@ -71,6 +71,10 @@
     "AGENT_RUNTIME": "off",
     // Public origin of the app (links in emails, SSO callbacks). Empty = the origin each request came in on.
     "AUTH_BASE_URL": "",
+    // Sign-in page video (optional): a YouTube link, a same-origin path such as "/media/ardhamaindha.mp4"
+    // (file in web/public/media), or an https video URL. Only use a clip you have the rights to show.
+    "LOGIN_VIDEO_URL": "",
+    "LOGIN_VIDEO_CAPTION": "",
     // Extra origins allowed to make cookie-authenticated calls, comma-separated (e.g. "http://localhost:5173").
     "TRUSTED_ORIGINS": "",
     // Email sender, e.g. "Ardhamaindha? <no-reply@your-domain>". Needed for Resend or the EMAIL binding;

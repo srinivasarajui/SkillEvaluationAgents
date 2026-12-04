@@ -47,6 +47,10 @@ export interface Env {
   BETTER_AUTH_SECRET?: string;
   /** Public origin of the app, e.g. https://ardhamaindha.example.com (links in emails, OAuth callbacks). Defaults to the request origin. */
   AUTH_BASE_URL?: string;
+  /** Optional sign-in page video: a YouTube link, a same-origin path or an https video file. Empty = none. */
+  LOGIN_VIDEO_URL?: string;
+  /** Optional caption/transcript shown under the sign-in video. */
+  LOGIN_VIDEO_CAPTION?: string;
   /** Extra origins allowed to call the API with cookies, comma-separated (e.g. a Vite dev server). */
   TRUSTED_ORIGINS?: string;
   /** "off" disables Better Auth's sign-in rate limiting (not recommended outside tests). */

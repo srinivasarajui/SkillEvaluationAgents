@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
+import { parseLoginVideo } from "./lib/loginVideo";
 import type { AppEnv, Env } from "./env";
 import { getAuth, ssoProviders } from "./auth/auth";
 import { csrfForCookies } from "./auth/principal";
@@ -37,7 +38,13 @@ const routes = app
   .get("/api/health", (c) => c.json({ ok: true }))
   /** Public: how people can sign in (the sign-in page shows SSO buttons only for configured providers). */
   .get("/api/sign-in-options", (c) =>
-    c.json({ password: true, sso: ssoProviders(c.env), configured: !!c.env.BETTER_AUTH_SECRET }))
+    c.json({
+      password: true,
+      sso: ssoProviders(c.env),
+      configured: !!c.env.BETTER_AUTH_SECRET,
+      login_video: parseLoginVideo(c.env.LOGIN_VIDEO_URL),
+      login_video_caption: c.env.LOGIN_VIDEO_CAPTION?.trim() || null,
+    }))
   .route("/api/me", me)
   .route("/api/invitations", invitations)
   .route("/api/admin/scope", scope)
