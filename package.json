@@ -4,16 +4,22 @@
   "private": true,
   "description": "AI-agent powered technical skill evaluation platform on Cloudflare Workers",
   "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
   "scripts": {
-    "dev": "wrangler dev",
-    "dev:offline": "wrangler dev --local",
-    "deploy": "wrangler deploy",
+    "dev": "vite dev",
+    "dev:offline": "CF_OFFLINE=1 vite dev",
+    "build": "vite build",
+    "preview": "vite preview",
+    "deploy": "vite build && wrangler deploy",
     "db:migrate:local": "wrangler d1 migrations apply skill-eval-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply skill-eval-db --remote",
     "db:seed:local": "node scripts/seed.mjs --local",
     "db:seed:remote": "node scripts/seed.mjs --remote",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc -b tsconfig.worker.json && tsc -p tsconfig.test.json && tsc -p tsconfig.web.json && tsc -p tsconfig.node.json",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "cf-typegen": "wrangler types"
   },
   "dependencies": {

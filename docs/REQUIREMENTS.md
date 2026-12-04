@@ -15,7 +15,7 @@
 
 | Version | Date | Changes |
 |---|---|---|
-| **v0.3** | 2026-12-04 | **New FRs:**<ul><li>FR-37–41: accounts, roles, cohorts, teams</li><li>FR-42–48: scope model and scope discipline</li><li>FR-49–52: question bank generation</li><li>FR-53–55: Bank Steward</li><li>FR-56–58: exposure control</li><li>FR-59–63: Calibrator</li><li>FR-64–68: staff agents, review gates, rollout</li></ul>**Changed FRs:** FR-2, 5, 6, 9, 12, 13, 17, 18, 19, 25, 30, 31, 32, 34, 35.<br>**Other sections:** §5 rewritten for the Calibrator and exposure control; §2, §6, §7, §8, §9, §10 and §11 updated |
+| **v0.3** | 2026-12-04 | **New FRs:**<ul><li>FR-37–41: accounts, roles, cohorts, teams</li><li>FR-42–48: scope model and scope discipline</li><li>FR-49–52: question bank generation</li><li>FR-53–55: Bank Steward</li><li>FR-56–58: exposure control</li><li>FR-59–63: Calibrator</li><li>FR-64–68: staff agents, review gates, rollout</li></ul>**Changed FRs:** FR-2, 5, 6, 9, 11, 12, 13, 17, 18, 19, 21, 25, 26, 30, 31, 32, 34, 35.<br>**Other sections:** §5 rewritten for the Calibrator and exposure control; §2, §6, §7, §8, §9, §10 and §11 updated |
 | v0.2 | 2026-11 | Adaptive, agent-conducted evaluation; replaces the v0.1 fixed test |
 
 Changed requirements are marked *(changed in v0.3)*. FR numbers are stable: existing numbers keep their meaning, and new requirements get new numbers.
@@ -94,7 +94,7 @@ Hiring tests default to `evaluator`; internal tests default to `candidate_full`.
   - report visibility;
   - **new in v0.3:** scope narrowing (FR-43), default cohort, surprise rate (default 0.15, range 0–0.30), exposure window (default 90 days), exposure soft cap (default 3 per question per cohort or team per window), and optionally the expected sessions per 90 days.
 - **FR-10** A test targets ≥ 1 topic, each with a weight and an optional subset of its sub-topics (none selected = all).
-- **FR-11** Lifecycle: `draft` → `published` → `archived`. Only drafts can be edited; only published tests accept invitations. The effective scope is snapshotted at publish.
+- **FR-11** *(changed in v0.3)* Lifecycle: `draft` → `published` → `archived`. Only drafts can be edited; only published tests accept invitations. The effective scope is snapshotted at publish.
 
 ### 4.4 Invitations
 - **FR-12** *(changed in v0.3)* Staff invite a person (name, email, kind `candidate`/`employee`, **cohort** and, for employees, **team**) to a published test.
@@ -122,7 +122,7 @@ Hiring tests default to `evaluator`; internal tests default to `candidate_full`.
   - It is asked only if all of these hold: follow-ups are enabled, the per-question limit isn't reached, at least 2 minutes remain, it does not reveal the answer, and it **passes the scope check** (FR-46).
   - Follow-ups are graded like text items, at half weight.
 - **FR-20** **Coding** ✅: candidates write code in a browser editor. v1 grades it by **AI review** (correctness, edge cases, complexity, design, readability); the design allows adding sandboxed test execution later (§10).
-- **FR-21** MCQ options, matching right-hand items and ordering items are **shuffled per session**, using the session's seeded RNG. The item snapshot stores the shuffled order and the matching answer key.
+- **FR-21** *(changed in v0.3)* MCQ options, matching right-hand items and ordering items are **shuffled per session**, using the session's seeded RNG. The item snapshot stores the shuffled order and the matching answer key.
 - **FR-22** If AI grading fails during the test, the taker is not blocked: the item is stored as answered/ungraded, the engine continues with what it knows, and the item is graded after the session (§4.6).
 - **FR-23** Integrity signals (tab blur, paste, copy, fullscreen exit) are recorded and shown to evaluators. They never change scores automatically.
 
@@ -137,7 +137,7 @@ Hiring tests default to `evaluator`; internal tests default to `candidate_full`.
   - The result also includes feedback and a confidence.
   - Answers are treated as untrusted data (prompt-injection guard).
   - The Grader **never penalises an answer for not mentioning a technology outside the scope** (FR-48).
-- **FR-26** **Topic score 0–10** ✅ = the final ability estimate θ (partial-credit Rasch model, §5.3) mapped linearly from 0.5–5.5 to 0–10, one decimal. Also stored: number of items and standard error (shown as "± x"). Scores are computed only by code, from the stored item grades.
+- **FR-26** *(changed in v0.3: wording only)* **Topic score 0–10** ✅ = the final ability estimate θ (partial-credit Rasch model, §5.3) mapped linearly from 0.5–5.5 to 0–10, one decimal. Also stored: number of items and standard error (shown as "± x"). Scores are computed only by code, from the stored item grades.
 - **FR-27** **Overall score 0–10** = weighted mean of topic scores (topics with no items are reported as "not assessed" and excluded).
 - **FR-28** Level labels: 0–1.9 *Novice*, 2–3.9 *Beginner*, 4–5.9 *Intermediate*, 6–7.9 *Advanced*, 8–10 *Expert*.
 - **FR-29** Sub-topic results are not scored separately ✅; they appear in the report as observations.

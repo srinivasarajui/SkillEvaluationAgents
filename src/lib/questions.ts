@@ -85,9 +85,9 @@ export function splitBody(q: QuestionBody): { content: Record<string, unknown>; 
   }
 }
 
-/** Bank row → editable body (admin view). */
-export function rowToBody(row: QuestionRow): Record<string, unknown> {
+/** Bank row → editable body (admin view). Stored rows were validated by questionBody on the way in. */
+export function rowToBody(row: QuestionRow): QuestionBody {
   const content = JSON.parse(row.content_json) as Record<string, unknown>;
   const key = JSON.parse(row.answer_key_json) as Record<string, unknown>;
-  return { type: row.type, prompt: row.prompt, difficulty: row.difficulty, focus: row.focus, ...content, ...key };
+  return { type: row.type, prompt: row.prompt, difficulty: row.difficulty, focus: row.focus, ...content, ...key } as QuestionBody;
 }

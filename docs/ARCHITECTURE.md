@@ -65,7 +65,7 @@ Structured single-shot calls (Calibrator, Grader, Author, Judge, Report Writer) 
 
 ## 3. Agent roster
 
-New LLM roles are added to `AgentRole`: `calibrator`, `interviewer`, `author` (alias of today's `generator`), `scope_judge`, `solver`, `estimator`, `grader_second`, `steward`, `staff`. Each one is configured by `LLM_<ROLE>`, falling back to `LLM_DEFAULT`. Every role has a deterministic `mock()`.
+New LLM roles are added to `AgentRole`: `calibrator`, `interviewer`, `author` (today's `generator` role, still configured by `LLM_GENERATOR`), `scope_judge`, `solver`, `estimator`, `grader_second`, `steward`, `staff`. Each one is configured by `LLM_<ROLE>`, falling back to `LLM_DEFAULT`. Every role has a deterministic `mock()`.
 
 | Agent | Job | Runtime | Memory / state | Tools | Autonomy |
 |---|---|---|---|---|---|
@@ -426,6 +426,7 @@ ALTER TABLE sessions ADD COLUMN cohort_id TEXT REFERENCES cohorts(id);
 ALTER TABLE sessions ADD COLUMN team_id TEXT REFERENCES teams(id);
 ALTER TABLE sessions ADD COLUMN seed TEXT;
 ALTER TABLE sessions ADD COLUMN runtime TEXT NOT NULL DEFAULT 'classic';          -- classic | agent
+ALTER TABLE tests ADD COLUMN runtime TEXT;                                       -- NULL = follow AGENT_RUNTIME
 ALTER TABLE tests ADD COLUMN default_cohort_id TEXT REFERENCES cohorts(id);
 ALTER TABLE tests ADD COLUMN surprise_rate REAL NOT NULL DEFAULT 0.15;
 ALTER TABLE tests ADD COLUMN exposure_window_days INTEGER NOT NULL DEFAULT 90;

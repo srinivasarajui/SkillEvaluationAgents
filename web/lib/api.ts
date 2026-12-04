@@ -30,12 +30,8 @@ export class ApiError extends Error {
 export const OFFLINE_MESSAGE = "We can't reach the server. Check your connection and try again.";
 
 export async function errorFrom(res: Response): Promise<ApiError> {
-  let body: { error?: string; message?: string; code?: string } | null = null;
-  try {
-    body = (await res.json()) as typeof body;
-  } catch {
-    /* not JSON */
-  }
+  type ErrorBody = { error?: string; message?: string; code?: string };
+  const body = (await res.json().catch(() => null)) as ErrorBody | null;
   const message = body?.error ?? body?.message ?? (res.status >= 500 ? "Something went wrong on our side. Please try again." : `Request failed (${res.status})`);
   return new ApiError(res.status, message, body?.code);
 }
