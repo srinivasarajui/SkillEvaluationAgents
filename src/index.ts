@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { AppEnv, Env } from "./env";
-import { getAuth } from "./auth/auth";
+import { getAuth, ssoProviders } from "./auth/auth";
 import { csrfForCookies } from "./auth/principal";
 import { LlmError } from "./llm/types";
 import { admin } from "./routes/admin";
@@ -27,6 +27,9 @@ app.use("/api/*", csrfForCookies());
 const routes = app
   .on(["GET", "POST"], "/api/auth/*", (c) => getAuth(c.env, c.req.raw).handler(c.req.raw))
   .get("/api/health", (c) => c.json({ ok: true }))
+  /** Public: how people can sign in (the sign-in page shows SSO buttons only for configured providers). */
+  .get("/api/sign-in-options", (c) =>
+    c.json({ password: true, sso: ssoProviders(c.env), configured: !!c.env.BETTER_AUTH_SECRET }))
   .route("/api/me", me)
   .route("/api/invitations", invitations)
   .route("/api/admin", admin)

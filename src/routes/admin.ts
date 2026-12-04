@@ -104,6 +104,10 @@ async function getSession(db: D1Database, id: string): Promise<SessionRow> {
 
 /** Score at or above which a session counts as a pass on the dashboard (Advanced and up). */
 const PASS_SCORE = 6;
+/** AI grades below this confidence are flagged for review on the dashboard. */
+const LOW_CONFIDENCE = 0.6;
+/** Sessions with at least this many integrity signals (tab switches, pastes, ...) are flagged on the dashboard. */
+const INTEGRITY_FLAG_EVENTS = 3;
 
 async function emailTestLink(env: Env, person: PersonRow, test: TestRow, url: string, expires: string): Promise<MailResult> {
   return sendMail(env, linkMail(
@@ -125,12 +129,21 @@ const content = new Hono<AppEnv>()
   .get("/dashboard", requirePermission("dashboard.view"), async (c) => {
     const db = c.env.DB;
     const since = addMs(nowIso(), -30 * 86_400_000);
-    const [byStatus, recent, topics, tests, latest] = await Promise.all([
+    const week = addMs(nowIso(), -7 * 86_400_000);
+    const [byStatus, recent, thisWeek, topics, tests, latest, activity, lowConfidence, integrity, failed] = await Promise.all([
       db.prepare("SELECT status, COUNT(*) AS n FROM sessions GROUP BY status").all<{ status: string; n: number }>(),
       db.prepare(
         `SELECT COUNT(*) AS taken, SUM(CASE WHEN overall_score >= ?1 THEN 1 ELSE 0 END) AS passed, AVG(overall_score) AS avg_score
          FROM sessions WHERE status = 'evaluated' AND evaluated_at >= ?2`,
       ).bind(PASS_SCORE, since).first<{ taken: number; passed: number | null; avg_score: number | null }>(),
+      db.prepare(
+        `SELECT SUM(CASE WHEN created_at >= ?1 THEN 1 ELSE 0 END) AS invited,
+           SUM(CASE WHEN started_at >= ?1 THEN 1 ELSE 0 END) AS started,
+           SUM(CASE WHEN ended_at >= ?1 THEN 1 ELSE 0 END) AS finished,
+           SUM(CASE WHEN status = 'evaluated' AND evaluated_at >= ?1 THEN 1 ELSE 0 END) AS evaluated,
+           AVG(CASE WHEN status = 'evaluated' AND evaluated_at >= ?1 THEN overall_score END) AS avg_score
+         FROM sessions`,
+      ).bind(week).first<{ invited: number | null; started: number | null; finished: number | null; evaluated: number | null; avg_score: number | null }>(),
       db.prepare(
         `SELECT tr.topic_id, tp.name, COUNT(*) AS sessions, AVG(tr.score) AS avg_score
          FROM topic_results tr JOIN topics tp ON tp.id = tr.topic_id JOIN sessions s ON s.id = tr.session_id
@@ -149,12 +162,61 @@ const content = new Hono<AppEnv>()
         `SELECT s.id, s.overall_score, s.evaluated_at, t.title AS test_title, p.name AS person_name, p.kind AS person_kind
          FROM sessions s JOIN tests t ON t.id = s.test_id JOIN people p ON p.id = s.person_id
          WHERE s.status = 'evaluated' ORDER BY s.evaluated_at DESC LIMIT 10`,
-      ).all(),
+      ).all<{ id: string; overall_score: number | null; evaluated_at: string; test_title: string; person_name: string; person_kind: string }>(),
+      // Latest activity of any kind: invited, started, finished or evaluated.
+      db.prepare(
+        `SELECT s.id, s.status, s.overall_score, s.end_reason, t.id AS test_id, t.title AS test_title, p.name AS person_name, p.kind AS person_kind,
+           COALESCE(s.evaluated_at, s.ended_at, s.started_at, s.created_at) AS at
+         FROM sessions s JOIN tests t ON t.id = s.test_id JOIN people p ON p.id = s.person_id
+         ORDER BY at DESC LIMIT 12`,
+      ).all<{ id: string; status: string; overall_score: number | null; end_reason: string | null; test_id: string; test_title: string; person_name: string; person_kind: string; at: string }>(),
+      db.prepare(
+        `SELECT s.id AS session_id, p.name AS person_name, t.title AS test_title, COUNT(*) AS n, MIN(i.confidence) AS lowest, MAX(i.graded_at) AS at
+         FROM session_items i JOIN sessions s ON s.id = i.session_id JOIN tests t ON t.id = s.test_id JOIN people p ON p.id = s.person_id
+         WHERE i.graded_by = 'ai' AND i.confidence IS NOT NULL AND i.confidence < ?1
+         GROUP BY s.id ORDER BY at DESC LIMIT 10`,
+      ).bind(LOW_CONFIDENCE).all<{ session_id: string; person_name: string; test_title: string; n: number; lowest: number; at: string }>(),
+      db.prepare(
+        `SELECT s.id AS session_id, p.name AS person_name, t.title AS test_title, COUNT(*) AS n, MAX(e.occurred_at) AS at,
+           group_concat(DISTINCT e.type) AS types
+         FROM session_events e JOIN sessions s ON s.id = e.session_id JOIN tests t ON t.id = s.test_id JOIN people p ON p.id = s.person_id
+         GROUP BY s.id HAVING n >= ?1 ORDER BY at DESC LIMIT 10`,
+      ).bind(INTEGRITY_FLAG_EVENTS).all<{ session_id: string; person_name: string; test_title: string; n: number; at: string; types: string }>(),
+      db.prepare(
+        `SELECT s.id AS session_id, p.name AS person_name, t.title AS test_title, s.error, COALESCE(s.ended_at, s.created_at) AS at
+         FROM sessions s JOIN tests t ON t.id = s.test_id JOIN people p ON p.id = s.person_id
+         WHERE s.status = 'failed' ORDER BY at DESC LIMIT 10`,
+      ).all<{ session_id: string; person_name: string; test_title: string; error: string | null; at: string }>(),
     ]);
     const rate = (passed: number | null, n: number) => (n ? Math.round(((passed ?? 0) / n) * 1000) / 1000 : null);
+    const statusCounts: Record<string, number> = Object.fromEntries(byStatus.results.map((r) => [r.status, r.n]));
+    /** Sessions a reviewer should look at: low-confidence AI grades, many integrity signals, failed evaluations. */
+    const flags = [
+      ...failed.results.map((f) => ({
+        kind: "evaluation_failed" as const, session_id: f.session_id, person_name: f.person_name, test_title: f.test_title, count: 1,
+        detail: f.error ?? "The evaluation did not finish", at: f.at,
+      })),
+      ...lowConfidence.results.map((f) => ({
+        kind: "low_confidence" as const, session_id: f.session_id, person_name: f.person_name, test_title: f.test_title, count: f.n,
+        detail: `${f.n} AI-graded answer${f.n === 1 ? "" : "s"} below ${Math.round(LOW_CONFIDENCE * 100)}% confidence (lowest ${Math.round(f.lowest * 100)}%)`,
+        at: f.at,
+      })),
+      ...integrity.results.map((f) => ({
+        kind: "integrity" as const, session_id: f.session_id, person_name: f.person_name, test_title: f.test_title, count: f.n,
+        detail: `${f.n} integrity signals (${f.types.split(",").join(", ")})`, at: f.at,
+      })),
+    ].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 20);
     return c.json({
       pass_score: PASS_SCORE,
-      sessions_by_status: Object.fromEntries(byStatus.results.map((r) => [r.status, r.n])),
+      sessions_by_status: statusCounts,
+      in_progress: statusCounts.in_progress ?? 0,
+      this_week: {
+        invited: thisWeek?.invited ?? 0,
+        started: thisWeek?.started ?? 0,
+        finished: thisWeek?.finished ?? 0,
+        evaluated: thisWeek?.evaluated ?? 0,
+        avg_score: thisWeek?.avg_score === null || thisWeek?.avg_score === undefined ? null : Math.round(thisWeek.avg_score * 10) / 10,
+      },
       last_30_days: {
         evaluated: recent?.taken ?? 0,
         pass_rate: rate(recent?.passed ?? 0, recent?.taken ?? 0),
@@ -163,6 +225,8 @@ const content = new Hono<AppEnv>()
       topics: topics.results,
       tests: tests.results.map((t) => ({ ...t, pass_rate: rate(t.passed, t.evaluated) })),
       recent: latest.results,
+      activity: activity.results,
+      flags,
     });
   })
 

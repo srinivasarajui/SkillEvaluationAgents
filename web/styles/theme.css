@@ -1,0 +1,113 @@
+/*
+ * Ardhamaindha? design tokens: every colour, radius, font and the spacing scale live here.
+ * Components use only these tokens (through Tailwind utilities such as bg-primary, text-muted-foreground,
+ * rounded-md, font-mono), never raw colours. The visual pass replaces the values in this file.
+ *
+ * Light and dark: each colour is light-dark(<light>, <dark>). The page follows the system setting;
+ * <html class="dark"> or <html class="light"> forces one.
+ */
+:root {
+  color-scheme: light dark;
+
+  /* Type */
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Telugu", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* Shape and spacing */
+  --radius: 0.5rem;
+  --spacing: 0.25rem;
+
+  /* Surfaces */
+  --background: light-dark(oklch(1 0 0), oklch(0.17 0 0));
+  --foreground: light-dark(oklch(0.18 0 0), oklch(0.96 0 0));
+  --card: light-dark(oklch(1 0 0), oklch(0.21 0 0));
+  --card-foreground: var(--foreground);
+  --popover: light-dark(oklch(1 0 0), oklch(0.23 0 0));
+  --popover-foreground: var(--foreground);
+
+  /* Actions */
+  --primary: light-dark(oklch(0.24 0 0), oklch(0.93 0 0));
+  --primary-foreground: light-dark(oklch(0.985 0 0), oklch(0.2 0 0));
+  --secondary: light-dark(oklch(0.96 0 0), oklch(0.28 0 0));
+  --secondary-foreground: var(--foreground);
+  --accent: light-dark(oklch(0.95 0 0), oklch(0.3 0 0));
+  --accent-foreground: var(--foreground);
+  --muted: light-dark(oklch(0.965 0 0), oklch(0.26 0 0));
+  --muted-foreground: light-dark(oklch(0.46 0 0), oklch(0.74 0 0));
+
+  /* Status (text on these backgrounds uses the matching -foreground) */
+  --destructive: light-dark(oklch(0.52 0.2 27), oklch(0.7 0.17 22));
+  --destructive-foreground: light-dark(oklch(0.985 0 0), oklch(0.2 0 0));
+  --success: light-dark(oklch(0.5 0.12 150), oklch(0.75 0.13 150));
+  --success-foreground: light-dark(oklch(0.985 0 0), oklch(0.2 0 0));
+  /* Calm attention (e.g. the timer near the end): never alarming. */
+  --warning: light-dark(oklch(0.5 0.1 75), oklch(0.82 0.11 85));
+  --warning-foreground: light-dark(oklch(0.985 0 0), oklch(0.2 0 0));
+  --info: light-dark(oklch(0.48 0.12 250), oklch(0.75 0.11 250));
+  --info-foreground: light-dark(oklch(0.985 0 0), oklch(0.2 0 0));
+
+  /* Lines and focus */
+  --border: light-dark(oklch(0.9 0 0), oklch(0.34 0 0));
+  --input: light-dark(oklch(0.84 0 0), oklch(0.42 0 0));
+  --ring: light-dark(oklch(0.45 0.13 250), oklch(0.75 0.12 250));
+
+  /* Charts (score bars) */
+  --chart-1: light-dark(oklch(0.48 0.12 250), oklch(0.75 0.11 250));
+  --chart-track: light-dark(oklch(0.93 0 0), oklch(0.3 0 0));
+
+  /* App chrome */
+  --sidebar: light-dark(oklch(0.98 0 0), oklch(0.2 0 0));
+  --sidebar-foreground: var(--foreground);
+  --sidebar-accent: light-dark(oklch(0.94 0 0), oklch(0.28 0 0));
+  --sidebar-border: var(--border);
+}
+
+:root.light {
+  color-scheme: light;
+}
+:root.dark {
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --spacing: var(--spacing);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-track: var(--chart-track);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-border: var(--sidebar-border);
+}

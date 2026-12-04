@@ -89,11 +89,16 @@ async function respondNext(env: Env, ctx: SessionCtx, next: NextResult) {
 export const session = new Hono<AppEnv>()
   .get("/:token", async (c) => {
     const ctx = await resolve(c.env, c.req.param("token"));
-    const person = await c.env.DB.prepare("SELECT name FROM people WHERE id = ?").bind(ctx.session.person_id).first<{ name: string }>();
+    const person = await c.env.DB.prepare(
+      `SELECT p.name, (p.user_id IS NOT NULL OR EXISTS (SELECT 1 FROM auth_user u WHERE u.email = p.email)) AS has_account
+       FROM people p WHERE p.id = ?`,
+    ).bind(ctx.session.person_id).first<{ name: string; has_account: number }>();
     const t = ctx.test;
     return c.json({
       ...state(ctx),
       person_name: person?.name ?? "",
+      /** Whether this person already has an account (the page then suggests signing in instead of creating one). */
+      has_account: !!person?.has_account,
       test: {
         title: t.title,
         description: t.description,

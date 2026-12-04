@@ -1,0 +1,16 @@
+{
+  // The Worker (Hono API, workflow, cron). Composite so the web project can import the API's types
+  // (AppType for hc<AppType>) from emitted declarations, without type-checking Worker code against the DOM.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "emitDeclarationOnly": true,
+    "declaration": true,
+    "outDir": ".tsbuild/worker",
+    "rootDir": ".",
+    "tsBuildInfoFile": ".tsbuild/worker.tsbuildinfo",
+    "lib": ["es2022"],
+    "types": ["@cloudflare/workers-types"]
+  },
+  "include": ["src/**/*.ts"]
+}

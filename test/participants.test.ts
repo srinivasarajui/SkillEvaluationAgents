@@ -25,14 +25,14 @@ describe("test invitations: delivery", () => {
     const inv = await call(`/api/admin/tests/${testId}/invitations`, { body: { name: "Emp", email, kind: "employee", notify: false } });
     expect(inv.status).toBe(201);
     expect(inv.json.delivery).toBe("account");
-    expect(inv.json.url).toMatch(/\/take\.html#/);
+    expect(inv.json.url).toMatch(/\/take#/);
     expect(inv.json.account).toMatchObject({ status: "invited", accept_url: expect.stringMatching(/\/accept-invite#/) });
     const s = await env.DB.prepare("SELECT delivery FROM sessions WHERE id = ?").bind(inv.json.session_id).first<any>();
     expect(s.delivery).toBe("account");
 
     const u = await accept(inv.json.account.accept_url);
     expect(u.json.user.kind).toBe("participant");
-    expect(u.json.redirect_to).toBe("/my-tests");
+    expect(u.json.redirect_to).toBe("/me");
     const me = await req("/api/me", { cookie: u.cookie });
     expect(me.json).toMatchObject({ kind: "participant", permissions: [], roles: [] });
   });
@@ -82,7 +82,7 @@ describe("My tests", () => {
     expect(mine.status).toBe(200);
     const s = mine.json.sessions[0];
     expect(s).toMatchObject({ id: inv.json.session_id, status: "invited", action: "start", report_available_to_you: true, overall_score: null });
-    expect(s.url).toMatch(/^https:\/\/example\.com\/take\.html#/);
+    expect(s.url).toMatch(/^https:\/\/example\.com\/take#/);
     const accountToken = tokenOf(s.url);
     expect(accountToken).not.toBe(inv.json.token);
     // The account link is stable and only its hash is stored.

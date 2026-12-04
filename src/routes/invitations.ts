@@ -16,7 +16,7 @@ async function pendingInvitation(db: D1Database, token: string): Promise<Account
   return inv;
 }
 
-const landingFor = (kind: "staff" | "participant") => (kind === "staff" ? "/admin" : LINK_PATHS.myTests);
+const landingFor = (kind: "staff" | "participant") => (kind === "staff" ? LINK_PATHS.staffHome : LINK_PATHS.myTests);
 
 /**
  * Public account-invitation endpoints, scoped by the one-time token from the invitation link.

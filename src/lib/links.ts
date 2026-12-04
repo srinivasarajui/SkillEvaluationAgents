@@ -1,14 +1,16 @@
 import type { Env } from "../env";
 
 /**
- * Public URLs the API hands out. The frontend owns these routes; change them here if it moves them.
- * Tokens travel in the URL fragment so they never reach server logs or Referer headers.
+ * Public URLs the API hands out. The React app (web/routes) owns these routes; change both together.
+ * Tokens travel in the URL fragment so they never reach the server, its logs or Referer headers.
+ * The app also accepts /take/<token> and /accept-invite/<token>, and the old /take.html#<token> links.
  */
 export const LINK_PATHS = {
-  take: "/take.html#",
+  take: "/take#",
   acceptInvite: "/accept-invite#",
-  myTests: "/my-tests",
+  myTests: "/me",
   signIn: "/login",
+  staffHome: "/admin",
 } as const;
 
 /** The app's public origin: AUTH_BASE_URL when set, otherwise the origin the request came in on. */

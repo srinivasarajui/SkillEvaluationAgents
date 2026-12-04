@@ -1,0 +1,50 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "./theme.css";
+
+@source "../";
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+  body {
+    @apply min-h-dvh bg-background;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-ring;
+  }
+  /* Keep focused elements clear of the sticky headers (WCAG 2.4.11). */
+  html {
+    scroll-padding-top: 5rem;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/* Question and report text written in the minimal Markdown subset (see components/markdown.tsx). */
+@layer components {
+  .prose-text p + p {
+    @apply mt-3;
+  }
+  .prose-text pre {
+    @apply my-3 overflow-x-auto rounded-md bg-muted p-3 font-mono text-sm;
+  }
+  .prose-text code {
+    @apply rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.9em];
+  }
+  .prose-text pre code {
+    @apply bg-transparent p-0;
+  }
+}

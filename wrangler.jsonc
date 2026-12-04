@@ -7,10 +7,11 @@
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
 
-  // Static UI (admin console + candidate test page). API routes hit the Worker first.
+  // The React app (web/) is built by Vite (`npm run build`) and served as static assets; the Vite plugin
+  // fills in the assets directory. Unknown paths get index.html (client-side routes such as /admin/tests).
+  // Only /api/* runs the Worker, so serving the app costs no Worker invocations.
   "assets": {
-    "directory": "./public",
-    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
   },
 

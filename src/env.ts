@@ -3,7 +3,6 @@ import type { Principal } from "./auth/principal";
 export interface Env {
   DB: D1Database;
   AI: Ai;
-  ASSETS: Fetcher;
   EVALUATION_WORKFLOW: Workflow<EvaluationParams>;
   /** Optional Cloudflare Email Service binding ("send_email" in wrangler.jsonc). */
   EMAIL?: SendEmail;

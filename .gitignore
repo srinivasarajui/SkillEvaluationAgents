@@ -9,3 +9,6 @@ coverage/
 .claude/settings.local.json
 .impeccable/config.local.json
 .impeccable/hook.cache.json
+.tsbuild/
+test-results/
+playwright-report/
