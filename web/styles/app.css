@@ -38,8 +38,13 @@
   .prose-text p + p {
     @apply mt-3;
   }
+  /* Long tokens (URLs, identifiers, inline code) wrap instead of widening the page on phones. */
+  .prose-text {
+    overflow-wrap: anywhere;
+  }
   .prose-text pre {
-    @apply my-3 overflow-x-auto rounded-md bg-muted p-3 font-mono text-sm;
+    @apply my-3 max-w-full overflow-x-auto rounded-md bg-muted p-3 font-mono text-sm;
+    overflow-wrap: normal;
   }
   .prose-text code {
     @apply rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.9em];

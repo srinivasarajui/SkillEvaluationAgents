@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { COMPANY_NAME, PRODUCT_NAME } from "@/components/brand";
 import { Markdown } from "@/components/markdown";
 import { usePageTitle } from "@/components/page";
-import { ReportView, type ReportData } from "@/components/report-view";
+import { ReportDelayed, ReportView, type ReportData } from "@/components/report-view";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { api, ApiError, errorMessage, unwrap } from "@/lib/api";
 import { END_REASON_LABELS, TYPE_LABELS } from "@/lib/format";
+import { type PendingReport, reportDelayed, reportRefetchInterval } from "@/lib/report-status";
 import { AnswerInput } from "./answer-input";
 import { useIntegritySignals } from "./integrity";
 import { Timer } from "./timer";
@@ -125,7 +126,7 @@ function Intro({ token, info }: { token: string; info: TakeInfo }) {
   const types = t.question_types.map((x) => TYPE_LABELS[x] ?? x).join(", ");
   return (
     <TakeShell title={t.title}>
-      <div className="grid gap-8">
+      <div className="grid gap-8 [&>*]:min-w-0">
         <div className="grid gap-2">
           <h1 className="text-2xl font-semibold tracking-tight">Hello {info.person_name}</h1>
           <p className="text-muted-foreground">Welcome to {t.title}. Here's what to expect before you begin.</p>
@@ -277,14 +278,14 @@ function Runner({ token, info }: { token: string; info: TakeInfo }) {
   return (
     <TakeShell title={info.test.title} progress={progress} aside={timer}>
       <form
-        className="grid gap-6"
+        className="grid gap-6 [&>*]:min-w-0"
         onSubmit={(e) => {
           e.preventDefault();
           if (!busy) doSubmit();
         }}
         aria-busy={busy}
       >
-        <div className="grid gap-2">
+        <div className="grid gap-2 [&>*]:min-w-0">
           <p className="text-sm text-muted-foreground">
             {item.topic}
             {item.subtopic ? ` · ${item.subtopic}` : ""} · {item.is_followup ? "Follow-up" : (TYPE_LABELS[item.type] ?? item.type)}
@@ -292,7 +293,7 @@ function Runner({ token, info }: { token: string; info: TakeInfo }) {
           <h1 ref={headingRef} tabIndex={-1} className="text-lg font-semibold outline-none">
             {progress}
           </h1>
-          <div id={`prompt-${item.id}`} className="text-base">
+          <div id={`prompt-${item.id}`} className="min-w-0 text-base">
             <Markdown text={item.prompt} />
           </div>
         </div>
@@ -349,7 +350,7 @@ function Finished({ token, info }: { token: string; info: TakeInfo }) {
   const why = (info.end_reason && END_REASON_LABELS[info.end_reason]) || "";
   return (
     <TakeShell title={info.test.title}>
-      <div className="grid gap-8">
+      <div className="grid gap-8 [&>*]:min-w-0">
         <div className="grid gap-2">
           <h1 className="text-2xl font-semibold tracking-tight">Thank you. Your assessment is complete.</h1>
           <p className="text-muted-foreground">
@@ -368,11 +369,14 @@ function Finished({ token, info }: { token: string; info: TakeInfo }) {
 }
 
 function TakerReport({ token }: { token: string }) {
+  const queryClient = useQueryClient();
+  const key = ["take", token, "report"];
   const report = useQuery({
-    queryKey: ["take", token, "report"],
-    queryFn: async () => (await unwrap(s.report.$get({ param: { token } }))) as unknown as ReportData & { ready: boolean },
-    refetchInterval: (q) => (q.state.data && !q.state.data.ready && q.state.dataUpdateCount < 60 ? 3000 : false),
+    queryKey: key,
+    queryFn: async () => (await unwrap(s.report.$get({ param: { token } }))) as unknown as ReportData & PendingReport,
+    refetchInterval: reportRefetchInterval,
   });
+  if (reportDelayed(report.data, queryClient.getQueryState(key)?.dataUpdateCount ?? 0)) return <ReportDelayed />;
   if (report.isPending || (report.data && !report.data.ready)) {
     return (
       <div className="grid gap-3">
@@ -403,10 +407,12 @@ function AccountOffer({ token }: { token: string }) {
         <CardDescription>Create an account to see this test and any future ones under My tests. We'll email you a link to set it up.</CardDescription>
       </CardHeader>
       <CardContent>
-        {ask.isSuccess ? (
+        {ask.isSuccess && ask.data.sent ? (
           <p role="status">
             We sent a link to <span className="font-medium">{ask.data.email_hint}</span>. It works once and expires in a few days.
           </p>
+        ) : ask.isSuccess ? (
+          <p role="status">We couldn't send the email right now. Ask the person who invited you to set up your account.</p>
         ) : ask.isError ? (
           <p role="alert" className="text-sm">
             {errorMessage(ask.error)}{" "}

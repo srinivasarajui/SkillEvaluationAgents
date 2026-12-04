@@ -72,7 +72,7 @@ Accounts are **invite-only**. Nobody can sign themselves up, by password or by S
 - The invitee accepts at `POST /api/invitations/:token/accept` (choose a username and password), or with SSO.
 - Invitations last 7 days (`INVITE_TTL_DAYS`) and work once. The API always returns the link so the admin can copy it.
 
-**Email:** Resend when `RESEND_API_KEY` and `MAIL_FROM` are set; otherwise the Cloudflare Email Service binding `EMAIL` if configured; otherwise each email, with its link, is printed to the Worker console.
+**Email:** Resend when `RESEND_API_KEY` and `MAIL_FROM` are set; otherwise the Cloudflare Email Service binding `EMAIL` if configured; otherwise, in local development only (a `localhost` origin, or `MAIL_CONSOLE=on`), each email with its link is printed to the Worker console. A deployed app with no email provider sends nothing and logs no links (password-reset and invitation links are secrets); invitation links are still shown to the admin in the console to copy.
 
 **Participant API:** `GET /api/me` (who am I, kind, permissions), `GET /api/me/sessions` (my tests, each with a start/continue link), `GET /api/me/sessions/:id/report` (as the test's report visibility allows).
 
@@ -251,6 +251,7 @@ Optional settings:
 | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` | secrets | "Sign in with Microsoft". Redirect URI: `<AUTH_BASE_URL>/api/auth/callback/microsoft`. Set `MICROSOFT_TENANT_ID` to your tenant to allow only your organisation |
 | `RESEND_API_KEY` + `MAIL_FROM` | secret + var | Send invitation emails through Resend |
 | `send_email` binding `EMAIL` + `MAIL_FROM` | wrangler.jsonc | Send through Cloudflare Email Service (Workers Paid, onboarded domain) |
+| `MAIL_CONSOLE` | var | `on` prints emails (with their links) to the Worker console when no provider is set; `off` never does. Unset: only for `localhost`. Leave it unset in production: without an email provider, password reset by email is unavailable |
 | `TRUSTED_ORIGINS` | var | Other origins allowed to call the API with cookies (not needed for the bundled app) |
 | AI Gateway | `AI_GATEWAY_ID` + provider secrets above | Other model providers |
 

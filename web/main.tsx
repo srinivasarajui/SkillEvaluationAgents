@@ -1,9 +1,10 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRouter, RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { ErrorState, LoadingState } from "@/components/states";
 import { ApiError } from "@/lib/api";
+import { handleUnauthorized } from "@/lib/session-expiry";
 import { routeTree } from "./routeTree.gen";
 import "./styles/app.css";
 
@@ -13,7 +14,13 @@ if (legacy[window.location.pathname]) {
   window.history.replaceState(null, "", `${legacy[window.location.pathname]}${window.location.search}${window.location.hash}`);
 }
 
-const queryClient = new QueryClient({
+// A 401 in the console or My tests means the session ended: go to sign-in instead of a dead-end error.
+const onError = (error: unknown) =>
+  void handleUnauthorized(error, { queryClient, navigate: (to) => router.navigate(to), location: window.location });
+
+const queryClient: QueryClient = new QueryClient({
+  queryCache: new QueryCache({ onError }),
+  mutationCache: new MutationCache({ onError }),
   defaultOptions: {
     queries: {
       // Don't retry what won't change (4xx); retry network and server errors twice.

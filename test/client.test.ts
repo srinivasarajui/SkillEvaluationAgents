@@ -1,8 +1,8 @@
 import { exports } from "cloudflare:workers";
 import { hc } from "hono/client";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AppType } from "../src/index";
-import { getMailer } from "../src/lib/mailer";
+import { getMailer, linkMail, sendMail } from "../src/lib/mailer";
 import { uniq } from "./helpers";
 
 const client = hc<AppType>("https://example.com", {
@@ -38,10 +38,32 @@ describe("typed client (hc<AppType>)", () => {
 });
 
 describe("mailer", () => {
-  it("falls back to the console without a provider, and picks Resend or the EMAIL binding when configured", () => {
-    expect(getMailer({} as never).channel).toBe("console");
-    expect(getMailer({ RESEND_API_KEY: "re_x" } as never).channel).toBe("console"); // MAIL_FROM is required too
+  it("falls back to the console only in local development, and picks Resend or the EMAIL binding when configured", () => {
+    const local = "http://localhost:5173/accept-invite#tok";
+    const remote = "https://app.example.com/accept-invite#tok";
+    expect(getMailer({} as never, local).channel).toBe("console");
+    expect(getMailer({ RESEND_API_KEY: "re_x" } as never, local).channel).toBe("console"); // MAIL_FROM is required too
     expect(getMailer({ RESEND_API_KEY: "re_x", MAIL_FROM: "A <a@example.com>" } as never).channel).toBe("resend");
     expect(getMailer({ EMAIL: { send: async () => ({}) }, MAIL_FROM: "A <a@example.com>" } as never).channel).toBe("email-binding");
+    // Outside localhost, no provider means no email and no link in the logs.
+    expect(getMailer({} as never, remote).channel).toBe("none");
+    expect(getMailer({} as never).channel).toBe("none");
+    expect(getMailer({ MAIL_CONSOLE: "on" } as never, remote).channel).toBe("console");
+    expect(getMailer({ MAIL_CONSOLE: "off" } as never, local).channel).toBe("none");
+  });
+
+  it("without a provider in production, a password reset logs no token-bearing link", async () => {
+    const logs: string[] = [];
+    const spies = (["log", "warn", "info", "error"] as const).map((m) =>
+      vi.spyOn(console, m).mockImplementation((...args: unknown[]) => void logs.push(args.map(String).join(" "))));
+    try {
+      const r = await sendMail({} as never, linkMail("admin@example.com", "Reset your password", "intro", "Choose a new password",
+        "https://app.example.com/api/auth/reset-password/SECRET-TOKEN?callbackURL=%2Flogin"));
+      expect(r).toMatchObject({ channel: "none", sent: false });
+      expect(logs.join("\n")).not.toContain("SECRET-TOKEN");
+      expect(logs.join("\n")).not.toContain("admin@example.com");
+    } finally {
+      spies.forEach((s) => s.mockRestore());
+    }
   });
 });

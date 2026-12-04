@@ -146,7 +146,7 @@ curl -s -b admin.jar http://localhost:8787/api/me
 | 5.13 | Invite a candidate, then `POST /api/admin/people/<person_id>/account` | An account invitation; after accepting, the candidate's earlier test appears under `GET /api/me/sessions` |
 | 5.14 | Send a form post with a foreign origin: `curl -b admin.jar -H 'Origin: https://evil.example' -d 'name=x' http://localhost:8787/api/admin/topics` | `403`: cross-site writes are blocked |
 
-Cookie-authenticated `POST`, `PUT`, `PATCH` and `DELETE` requests from `curl` work without an `Origin` header. Browsers always send one, and it must match the app.
+Cookie-authenticated writes from `curl`: JSON requests (`-H 'Content-Type: application/json'`) work without an `Origin` header, and a body sent with another content type gets `415`. Requests with no body, such as `DELETE` or `POST .../publish`, count as form-like for CSRF protection, so add the app's origin: `-H 'Origin: http://localhost:8787'`. Browsers always send `Origin`, and it must match the app. Calls with the `ADMIN_API_KEY` bearer need no `Origin`.
 
 ## 6. Look inside the database
 

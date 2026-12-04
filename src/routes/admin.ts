@@ -15,7 +15,7 @@ import {
 } from "../lib/validation";
 import { loadReport, recomputeAndStore } from "../services/results";
 import { startEvaluation } from "../services/session";
-import { access, ensureParticipantAccount, type PersonRow } from "./access";
+import { access, ensureParticipantAccount, hasPendingStaffInvitation, PENDING_STAFF, type PersonRow } from "./access";
 
 // ---- Helpers ----------------------------------------------------------------------------------
 async function getTopic(db: D1Database, id: string): Promise<TopicRow> {
@@ -88,11 +88,20 @@ async function testDetail(db: D1Database, id: string) {
      WHERE tt.test_id = ? ORDER BY tt.position`,
   ).bind(id).all<{ topic_id: string; name: string; weight: number; subtopic_ids_json: string }>();
   const { question_types_json, ...rest } = t;
+  const topics = results.map(({ subtopic_ids_json, ...r }) => ({ ...r, subtopic_ids: parseJson<string[]>(subtopic_ids_json, []) }));
+  // Sub-topic names, so the test page needs no topics permission to show them.
+  const subIds = [...new Set(topics.flatMap((x) => x.subtopic_ids))];
+  const names = new Map<string, string>();
+  if (subIds.length) {
+    const subs = await db.prepare("SELECT id, name FROM topics WHERE id IN (SELECT value FROM json_each(?))")
+      .bind(JSON.stringify(subIds)).all<{ id: string; name: string }>();
+    for (const r of subs.results) names.set(r.id, r.name);
+  }
   return {
     ...rest,
     followups_enabled: t.followups_enabled === 1,
     question_types: parseJson<string[]>(question_types_json, []),
-    topics: results.map(({ subtopic_ids_json, ...r }) => ({ ...r, subtopic_ids: parseJson<string[]>(subtopic_ids_json, []) })),
+    topics: topics.map((x) => ({ ...x, subtopics: x.subtopic_ids.map((id) => ({ id, name: names.get(id) ?? id })) })),
   };
 }
 
@@ -480,6 +489,7 @@ const content = new Hono<AppEnv>()
     ).bind(newId("pp"), input.name, input.email, input.kind ?? "candidate", input.kind ?? null).run();
     const person = (await c.env.DB.prepare("SELECT id, name, email, kind, user_id FROM people WHERE email = ?").bind(input.email).first<PersonRow>())!;
     const delivery = input.delivery ?? (person.kind === "employee" ? "account" : "link");
+    if (delivery === "account" && (await hasPendingStaffInvitation(c.env.DB, person))) fail(409, PENDING_STAFF);
 
     const token = newToken();
     const sessionId = newId("ss");
@@ -514,8 +524,10 @@ const content = new Hono<AppEnv>()
     );
   })
 
+  /** Invitation managers without sessions.view see who was invited and the status, but no scores or results. */
   .get("/tests/:id/sessions", requirePermission("sessions.view", "invitations.manage"), async (c) => {
     const t = await getTest(c.env.DB, c.req.param("id"));
+    const canSeeResults = principal(c).permissions.has("sessions.view");
     const { results } = await c.env.DB.prepare(
       `SELECT s.id, s.status, s.delivery, s.invite_expires_at, s.started_at, s.ended_at, s.end_reason, s.overall_score, s.error, s.created_at,
          p.id AS person_id, p.name AS person_name, p.email AS person_email, p.kind AS person_kind,
@@ -523,8 +535,10 @@ const content = new Hono<AppEnv>()
          (SELECT COUNT(*) FROM session_items i WHERE i.session_id = s.id AND i.parent_item_id IS NULL AND i.status != 'skipped') AS questions
        FROM sessions s JOIN people p ON p.id = s.person_id LEFT JOIN reports r ON r.session_id = s.id
        WHERE s.test_id = ? ORDER BY s.created_at DESC`,
-    ).bind(t.id).all();
-    return c.json({ sessions: results });
+    ).bind(t.id).all<Record<string, unknown> & { overall_score: number | null; recommendation: string | null; error: string | null }>();
+    return c.json({
+      sessions: canSeeResults ? results : results.map((r) => ({ ...r, overall_score: null, recommendation: null, error: null })),
+    });
   })
 
   .get("/sessions/:id", requirePermission("sessions.view"), async (c) => {

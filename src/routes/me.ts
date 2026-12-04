@@ -4,7 +4,7 @@ import { PERMISSION_CATALOG } from "../auth/permissions";
 import { principal, requireUser } from "../auth/principal";
 import { levelFor } from "../engine/ability";
 import { accountSessionToken, appOrigin, takeUrl } from "../lib/links";
-import type { SessionRow, TestRow } from "../lib/types";
+import { evaluationState, type SessionRow, type TestRow } from "../lib/types";
 import { fail, sha256Hex } from "../lib/util";
 import { takerReport } from "../services/results";
 
@@ -82,6 +82,7 @@ export const me = new Hono<AppEnv>()
         id: s.id,
         status: ended ? ("ended" as const) : status,
         evaluated: status === "evaluated",
+        evaluation: evaluationState(status),
         delivery: s.delivery,
         test: { id: s.test_id, title: s.title, description: s.description, purpose: s.purpose, duration_minutes: s.duration_minutes },
         invite_expires_at: s.invite_expires_at,
@@ -113,6 +114,6 @@ export const me = new Hono<AppEnv>()
     if (!s) fail(404, "Session not found");
     const test = (await c.env.DB.prepare("SELECT * FROM tests WHERE id = ?").bind(s.test_id).first<TestRow>())!;
     if (test.report_visibility === "evaluator") fail(403, "Results for this test are shared by the evaluation team");
-    if (s.status !== "evaluated") return c.json({ session_id: s.id, ready: false as const }, 202);
+    if (s.status !== "evaluated") return c.json({ session_id: s.id, ready: false as const, evaluation: evaluationState(s.status) }, 202);
     return c.json({ session_id: s.id, ready: true as const, test: { id: test.id, title: test.title }, ...(await takerReport(c.env.DB, s, test)) });
   });

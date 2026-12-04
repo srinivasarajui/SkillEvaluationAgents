@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { getAuth, ssoProviders } from "../auth/auth";
-import { type AccountInvitationRow, findInvitationByToken, invitationState } from "../auth/invitations";
+import { type AccountInvitationRow, findInvitationByToken, findPendingInvitation, invitationState } from "../auth/invitations";
 import { LINK_PATHS } from "../lib/links";
 import { fail } from "../lib/util";
 import { acceptInviteRequest, json } from "../lib/validation";
@@ -49,6 +49,10 @@ export const invitations = new Hono<AppEnv>()
     }
     if (await c.env.DB.prepare("SELECT 1 FROM auth_user WHERE username = ?").bind(username).first()) {
       fail(409, "That username is taken; choose another");
+    }
+    // Account creation applies the email's pending invitation (see admitNewUser); make sure that is this one.
+    if ((await findPendingInvitation(c.env.DB, inv.email))?.id !== inv.id) {
+      fail(409, "This invitation has been replaced by a newer one. Use the most recent link you received.");
     }
     const auth = getAuth(c.env, c.req.raw);
     const ctx = await auth.$context;

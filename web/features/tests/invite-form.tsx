@@ -52,7 +52,7 @@ export function InviteForm({ testId }: { testId: string }) {
         <CardTitle>Invite someone</CardTitle>
         <CardDescription>Each person gets their own private session. Invitations work for 7 days by default.</CardDescription>
       </CardHeader>
-      <CardContent className="grid gap-6">
+      <CardContent className="grid gap-6 [&>*]:min-w-0">
         <form className="grid gap-4" noValidate onSubmit={form.handleSubmit((v) => invite.mutate(v))}>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Name" error={errors.name?.message ?? fieldErrors.name}>

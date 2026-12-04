@@ -3,7 +3,7 @@ import type { AppEnv, Env } from "../env";
 import { createAccountInvitation, findPendingInvitation, renewAccountInvitation } from "../auth/invitations";
 import { acceptInviteUrl, appOrigin } from "../lib/links";
 import { linkMail, sendMail } from "../lib/mailer";
-import type { ItemRow, SessionRow, TestRow } from "../lib/types";
+import { evaluationState, type ItemRow, type SessionRow, type TestRow } from "../lib/types";
 import { addMs, fail, nowIso, parseJson, sha256Hex } from "../lib/util";
 import { answerRequest, json, sessionEvents } from "../lib/validation";
 import { takerReport } from "../services/results";
@@ -68,6 +68,7 @@ function state(ctx: SessionCtx) {
   return {
     status: ended ? "ended" : s.status,
     evaluated: s.status === "evaluated",
+    evaluation: evaluationState(s.status),
     end_reason: s.end_reason,
     started_at: s.started_at,
     deadline_at: s.deadline_at,

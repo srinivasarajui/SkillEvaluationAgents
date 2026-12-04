@@ -52,7 +52,7 @@ export function ReportView({ data, audience, purpose, headingLevel = 2 }: { data
   const coverage = (rep?.coverage ?? null) as Coverage | null;
   const topics = (rep?.topics ?? []) as ReportTopic[];
   return (
-    <div className="grid gap-6">
+    <div className="grid gap-6 [&>*]:min-w-0">
       <section aria-labelledby="overall-heading" className="grid gap-4">
         <H id="overall-heading" className="text-lg font-semibold">
           {audience === "taker" ? "Your results" : "Scores"}
@@ -154,5 +154,14 @@ export function ReportView({ data, audience, purpose, headingLevel = 2 }: { data
         </section>
       )}
     </div>
+  );
+}
+
+/** Shown to the test taker when their report can't be produced (the evaluation failed) or is taking unusually long. */
+export function ReportDelayed() {
+  return (
+    <p role="status" className="text-muted-foreground">
+      Your answers are saved. Your report isn't available here right now; the evaluation team will share your results with you.
+    </p>
   );
 }

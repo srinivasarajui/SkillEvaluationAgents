@@ -78,7 +78,10 @@ function SessionCard({ s }: { s: MySession }) {
       </CardHeader>
       <CardContent className="grid gap-2 text-sm">
         <div className="flex flex-wrap items-center gap-2">
-          <StatusBadge status={s.evaluated ? "evaluated" : s.status} label={s.status === "ended" && !s.evaluated ? "Being evaluated" : undefined} />
+          <StatusBadge
+            status={s.evaluated ? "evaluated" : s.status}
+            label={s.status === "ended" && !s.evaluated ? (s.evaluation === "failed" ? "Submitted" : "Being evaluated") : undefined}
+          />
           {s.end_reason && <span className="text-muted-foreground">{END_REASON_LABELS[s.end_reason] ?? s.end_reason}</span>}
         </div>
         {s.overall_score !== null && (
@@ -87,7 +90,9 @@ function SessionCard({ s }: { s: MySession }) {
             {s.overall_level && <span className="text-muted-foreground"> · {s.overall_level}</span>}
           </p>
         )}
-        {s.status === "ended" && !s.report_available_to_you && <p className="text-muted-foreground">The evaluation team will share the results with you.</p>}
+        {s.status === "ended" && (!s.report_available_to_you || s.evaluation === "failed") && (
+          <p className="text-muted-foreground">The evaluation team will share the results with you.</p>
+        )}
       </CardContent>
       <CardFooter>
         {s.action === "start" && s.url && (
@@ -100,7 +105,7 @@ function SessionCard({ s }: { s: MySession }) {
             <a href={inApp(s.url)}>Continue test</a>
           </Button>
         )}
-        {s.action === "view_report" && (
+        {s.action === "view_report" && s.evaluation !== "failed" && (
           <Button asChild variant="outline">
             <Link to="/me/reports/$sessionId" params={{ sessionId: s.id }}>
               {s.evaluated ? "View report" : "Check report status"}

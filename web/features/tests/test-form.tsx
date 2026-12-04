@@ -93,7 +93,7 @@ export function TestForm({ tree, test, submitLabel, onSubmit, cancelTo }: { tree
   const fieldErrors = save.error instanceof ApiError ? save.error.fieldErrors() : {};
 
   return (
-    <form className="grid gap-6" noValidate onSubmit={form.handleSubmit((v) => save.mutate(v))}>
+    <form className="grid gap-6 [&>*]:min-w-0" noValidate onSubmit={form.handleSubmit((v) => save.mutate(v))}>
       <Card>
         <CardHeader>
           <CardTitle>About the test</CardTitle>

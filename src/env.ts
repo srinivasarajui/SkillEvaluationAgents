@@ -45,8 +45,13 @@ export interface Env {
   // ---- Email ----
   /** Sender, e.g. "Ardhamaindha? <no-reply@example.com>". Required for Resend and the EMAIL binding. */
   MAIL_FROM?: string;
-  /** Resend API key. Secret, optional. Without any provider, emails are printed to the console. */
+  /** Resend API key. Secret, optional. Without any provider, emails are printed to the console in local development only. */
   RESEND_API_KEY?: string;
+  /**
+   * Console fallback when no email provider is configured: "on" prints emails (and their links) to the
+   * Worker console, "off" never does. Unset: only for localhost origins. Never "on" in production.
+   */
+  MAIL_CONSOLE?: string;
 }
 
 export interface EvaluationParams {

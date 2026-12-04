@@ -101,3 +101,21 @@ async function answerCurrentQuestion(page: import("@playwright/test").Page) {
     await textbox.first().fill("Because of tradeoffs between performance and maintainability.\ndef sum_list(xs):\n    return sum(xs)");
   }
 }
+
+test("when the session ends elsewhere, the console goes to sign-in and comes back afterwards", async ({ page, baseURL }) => {
+  await signIn(page);
+  await page.getByRole("link", { name: "Users" }).first().click();
+  await expect(page.getByRole("heading", { level: 1, name: "Users" })).toBeVisible();
+  // Sign out with the same cookie, as another tab would (the page still has the user cached).
+  const out = await page.request.post("/api/auth/sign-out", { data: {}, headers: { Origin: baseURL! } });
+  expect(out.ok()).toBe(true);
+  // The next API call (navigating, or a background refresh) gets 401 and lands on sign-in, not a dead-end error.
+  await page.getByRole("link", { name: "Roles" }).first().click({ timeout: 5_000 }).catch(() => {});
+  await expect(page).toHaveURL(/\/login\?redirect=%2Fadmin%2F(users|roles)/);
+  await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
+  await page.getByLabel("Username or email").fill("admin");
+  await page.getByLabel("Password").fill("ardhamaindha-admin");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(/\/admin\/(users|roles)$/);
+  await expect(page.getByRole("heading", { level: 1, name: /^(Users|Roles)$/ })).toBeVisible();
+});

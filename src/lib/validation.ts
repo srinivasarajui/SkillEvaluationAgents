@@ -7,14 +7,30 @@ import { fail } from "./util";
 export const formatIssues = (issues: readonly z.core.$ZodIssue[]) =>
   issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ");
 
+const JSON_TYPE = /^application\/([a-z0-9.+-]*\+)?json(\s*;|$)/i;
+
+/** True when the request carries a body (Content-Length > 0, or a streamed body). */
+function hasBody(req: Request): boolean {
+  const len = req.headers.get("content-length");
+  if (len !== null) return Number(len) > 0;
+  return req.body !== null;
+}
+
 /**
- * Typed request validation (feeds hc<AppType>): 400 for malformed JSON, 422 "path: message; ..." for invalid data.
- * Bodies sent without a JSON content type validate as {}.
+ * Typed request validation (feeds hc<AppType>): 400 for malformed JSON, 422 "path: message; ..." for invalid data,
+ * 415 for a body that isn't sent as JSON (the validator would otherwise silently read it as {}).
+ * A request with no body validates as {} (so all-default schemas need no body).
  */
-export const json = <T extends z.ZodType>(schema: T) =>
-  zValidator("json", schema, (r) => {
+export const json = <T extends z.ZodType>(schema: T) => {
+  const validate = zValidator("json", schema, (r) => {
     if (!r.success) fail(422, formatIssues(r.error.issues));
   });
+  return (async (c, next) => {
+    const type = c.req.header("Content-Type") ?? "";
+    if (!JSON_TYPE.test(type) && hasBody(c.req.raw)) fail(415, "Send the request body as JSON (Content-Type: application/json)");
+    return validate(c, next);
+  }) as typeof validate;
+};
 
 export const query = <T extends z.ZodType>(schema: T) =>
   zValidator("query", schema, (r) => {

@@ -13,6 +13,7 @@ BETTER_AUTH_SECRET=change-me-local-auth-secret-at-least-32-chars
 # GOOGLE_CLIENT_SECRET=
 # MICROSOFT_CLIENT_ID=
 # MICROSOFT_CLIENT_SECRET=
-# Optional email (otherwise emails and their links are printed to the console):
+# Optional email (otherwise, on localhost only, emails and their links are printed to the console;
+# MAIL_CONSOLE=on forces that for another local origin, and must never be set in production):
 # MAIL_FROM=Ardhamaindha? <no-reply@example.com>
 # RESEND_API_KEY=

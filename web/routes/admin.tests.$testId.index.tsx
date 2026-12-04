@@ -21,7 +21,7 @@ import { InviteForm } from "@/features/tests/invite-form";
 import { api, errorMessage, unwrap } from "@/lib/api";
 import { formatDate, formatScore, PURPOSE_LABELS, RECOMMENDATION_LABELS, SOURCE_MODE_LABELS, TYPE_LABELS, VISIBILITY_LABELS } from "@/lib/format";
 import { can } from "@/lib/permissions";
-import { testQuery, testSessionsQuery, topicsQuery } from "@/lib/queries";
+import { testQuery, testSessionsQuery } from "@/lib/queries";
 
 export const Route = createFileRoute("/admin/tests/$testId/")({ component: TestPage });
 
@@ -32,7 +32,6 @@ function TestPage() {
   const { me } = Route.useRouteContext();
   const allowed = can(me, "tests.manage", "tests.publish", "invitations.manage", "sessions.view", "dashboard.view");
   const q = useQuery({ ...testQuery(testId), enabled: allowed });
-  const topics = useQuery({ ...topicsQuery, enabled: allowed });
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [confirm, setConfirm] = useState<Confirm>(null);
@@ -92,7 +91,6 @@ function TestPage() {
     );
   }
   const t = q.data.test;
-  const names = new Map((topics.data?.topics ?? []).flatMap((x) => [[x.id, x.name] as const, ...x.subtopics.map((s) => [s.id, s.name] as const)]));
   const isDraft = t.status === "draft";
   return (
     <>
@@ -138,7 +136,7 @@ function TestPage() {
           </>
         }
       />
-      <div className="grid gap-6">
+      <div className="grid gap-6 [&>*]:min-w-0">
         <Card>
           <CardHeader>
             <CardTitle>Setup</CardTitle>
@@ -150,7 +148,7 @@ function TestPage() {
                 {t.topics.map((x) => (
                   <span key={x.topic_id} className="block">
                     {x.name} <span className="text-muted-foreground">×{x.weight}</span>
-                    {x.subtopic_ids.length > 0 && <span className="text-muted-foreground"> ({x.subtopic_ids.map((s) => names.get(s) ?? s).join(", ")})</span>}
+                    {x.subtopics.length > 0 && <span className="text-muted-foreground"> ({x.subtopics.map((s) => s.name).join(", ")})</span>}
                   </span>
                 ))}
               </Meta>
@@ -244,6 +242,8 @@ function Sessions({ testId }: { testId: string }) {
     onError: (e) => toast(errorMessage(e)),
   });
   const rows = (q.data?.sessions ?? []) as unknown as SessionRow[];
+  // Scores and results need sessions.view; invitation managers see who was invited and the status.
+  const results = can(me, "sessions.view");
   return (
     <Card>
       <CardHeader>
@@ -263,8 +263,8 @@ function Sessions({ testId }: { testId: string }) {
                 <TableHead>Person</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead className="text-right">Questions</TableHead>
-                <TableHead className="text-right">Score</TableHead>
-                <TableHead>Recommendation</TableHead>
+                {results && <TableHead className="text-right">Score</TableHead>}
+                {results && <TableHead>Recommendation</TableHead>}
                 <TableHead>
                   <span className="sr-only">Actions</span>
                 </TableHead>
@@ -288,11 +288,11 @@ function Sessions({ testId }: { testId: string }) {
                   <TableCell>
                     <StatusBadge status={s.status} />
                     {s.status === "invited" && <span className="block text-xs text-muted-foreground">until {formatDate(s.invite_expires_at)}</span>}
-                    {s.error && <span className="block text-xs text-destructive">{s.error}</span>}
+                    {results && s.error && <span className="block text-xs text-destructive">{s.error}</span>}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{s.questions}</TableCell>
-                  <TableCell className="text-right tabular-nums">{s.overall_score === null ? "–" : `${formatScore(s.overall_score)}/10`}</TableCell>
-                  <TableCell>{s.recommendation ? (RECOMMENDATION_LABELS[s.recommendation] ?? s.recommendation) : "–"}</TableCell>
+                  {results && <TableCell className="text-right tabular-nums">{s.overall_score === null ? "–" : `${formatScore(s.overall_score)}/10`}</TableCell>}
+                  {results && <TableCell>{s.recommendation ? (RECOMMENDATION_LABELS[s.recommendation] ?? s.recommendation) : "–"}</TableCell>}
                   <TableCell className="text-right">
                     {can(me, "invitations.manage") && (s.status === "invited" || !s.person_has_account) && (
                       <DropdownMenu>

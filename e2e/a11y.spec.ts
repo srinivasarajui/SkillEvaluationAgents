@@ -68,7 +68,7 @@ test.describe("phone width", () => {
   test.use({ viewport: { width: 375, height: 740 }, isMobile: true, hasTouch: true });
 
   test("sign-in, the test-taker intro and the dashboard fit without sideways scrolling", async ({ page }) => {
-    const fits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    const fits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await page.goto("/login");
     await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
     await fits();
@@ -81,5 +81,50 @@ test.describe("phone width", () => {
     await fits();
     await page.getByRole("button", { name: "Open navigation" }).click();
     await expect(page.getByRole("dialog").getByRole("link", { name: "Tests" })).toBeVisible();
+  });
+
+  test("a test page with sessions and a question with code fit without sideways scrolling", async ({ page, baseURL }) => {
+    // clientWidth, not innerWidth: with mobile emulation the visual viewport grows to fit overflowing content.
+    const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    await signIn(page);
+    // Cookie-authenticated JSON writes, like the app makes them.
+    const post = async (path: string, data: unknown) => {
+      const r = await page.request.post(path, { data, headers: { Origin: baseURL! } });
+      expect(r.status(), `${path}: ${await r.text()}`).toBeLessThan(300);
+      return r.json();
+    };
+    const suffix = Date.now().toString(36);
+    const topic = await post("/api/admin/topics", { name: `Phone width ${suffix}` });
+    await post("/api/admin/questions", {
+      topic_id: topic.topic.id,
+      type: "mcq_single",
+      difficulty: 3,
+      prompt: "What does this print?\n\n```js\nconst result = [1, 2, 3].map((value, index) => value * index).filter((n) => n > 0).reduce((a, b) => a + b, 0); console.log(result);\n```",
+      options: ["`someVeryLongIdentifierThatDoesNotBreakNaturallyAndKeepsGoingAndGoingAndGoing`", "8", "5"],
+      correct: 2,
+    });
+    const created = await post("/api/admin/tests", {
+      title: `Phone width ${suffix}`,
+      topics: [{ topic_id: topic.topic.id }],
+      source_mode: "bank_only",
+      question_types: ["mcq_single"],
+      followups_enabled: false,
+      duration_minutes: 5,
+      max_questions: 1,
+    });
+    const testId = created.test.id as string;
+    await post(`/api/admin/tests/${testId}/publish`, {});
+    const invite = await post(`/api/admin/tests/${testId}/invitations`, { name: "Phone Person", email: `phone-${suffix}@example.com`, delivery: "link", notify: false });
+
+    await page.goto(`/admin/tests/${testId}`);
+    await expect(page.getByRole("link", { name: "Phone Person" })).toBeVisible();
+    expect(await overflow()).toBeLessThanOrEqual(0);
+
+    await page.goto(new URL(invite.url as string).pathname + new URL(invite.url as string).hash);
+    await page.getByRole("button", { name: "Start the assessment" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Question 1" })).toBeVisible();
+    await expect(page.locator("pre")).toBeVisible();
+    expect(await overflow()).toBeLessThanOrEqual(0);
+    await expect(page.getByRole("button", { name: "End assessment" })).toBeInViewport();
   });
 });

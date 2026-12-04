@@ -66,13 +66,13 @@ function DashboardContent() {
       ) : q.isError ? (
         <ErrorState error={q.error} onRetry={() => q.refetch()} />
       ) : (
-        <div className="grid gap-6">
+        <div className="grid gap-6 [&>*]:min-w-0">
           <Stats d={q.data} />
-          <div className="grid gap-6 lg:grid-cols-2">
+          <div className="grid gap-6 lg:grid-cols-2 [&>*]:min-w-0">
             <Flags d={q.data} canOpen={canOpenSessions} />
             <Activity d={q.data} canOpen={canOpenSessions} />
           </div>
-          <div className="grid gap-6 lg:grid-cols-2">
+          <div className="grid gap-6 lg:grid-cols-2 [&>*]:min-w-0">
             <TopicScores d={q.data} />
             <Models />
           </div>

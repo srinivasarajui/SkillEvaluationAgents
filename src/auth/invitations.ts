@@ -88,12 +88,21 @@ export async function createAccountInvitation(
   return { row: row!, token };
 }
 
-/** Issue a fresh token (and expiry) for a pending or expired invitation; the old link stops working. */
+/**
+ * Issue a fresh token (and expiry) for a pending or expired invitation; the old link stops working.
+ * Other open invitations for the same email are revoked, so the email keeps at most one pending
+ * invitation and account creation applies exactly this one.
+ */
 export async function renewAccountInvitation(env: Env, row: AccountInvitationRow, days?: number) {
   const token = newToken();
-  const expires = addMs(nowIso(), (days ?? inviteTtlDays(env)) * 86_400_000);
-  await env.DB.prepare("UPDATE account_invitations SET token_hash = ?, expires_at = ? WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL")
-    .bind(await sha256Hex(token), expires, row.id).run();
+  const now = nowIso();
+  const expires = addMs(now, (days ?? inviteTtlDays(env)) * 86_400_000);
+  await env.DB.batch([
+    env.DB.prepare("UPDATE account_invitations SET revoked_at = ? WHERE email = ? AND id != ? AND accepted_at IS NULL AND revoked_at IS NULL")
+      .bind(now, row.email, row.id),
+    env.DB.prepare("UPDATE account_invitations SET token_hash = ?, expires_at = ? WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL")
+      .bind(await sha256Hex(token), expires, row.id),
+  ]);
   const updated = await env.DB.prepare("SELECT * FROM account_invitations WHERE id = ?").bind(row.id).first<AccountInvitationRow>();
   return { row: updated!, token };
 }

@@ -144,6 +144,64 @@ function checkPermissionIds(perms: string[]): Permission[] {
 
 const invitePermission = (kind: "staff" | "participant"): Permission => (kind === "staff" ? "users.manage" : "invitations.manage");
 
+/**
+ * Everything needed to issue (create, renew or revoke) this invitation: the permission for its kind and,
+ * for staff invitations, the permissions of every role it grants. Callers who could not have created an
+ * invitation must never get its link or be able to withdraw it.
+ */
+async function assertCanIssue(db: D1Database, p: Principal, inv: Pick<AccountInvitationRow, "kind" | "role_ids_json">, action: string) {
+  const perm = invitePermission(inv.kind);
+  if (!p.permissions.has(perm)) fail(403, `You need the "${perm}" permission`);
+  if (inv.kind !== "staff") return;
+  const roleIds = parseJson<string[]>(inv.role_ids_json, []);
+  if (!roleIds.length) return;
+  const { results } = await db.prepare(
+    `SELECT r.id, rp.permission FROM roles r LEFT JOIN role_permissions rp ON rp.role_id = r.id
+     WHERE r.id IN (${roleIds.map(() => "?").join(",")})`,
+  ).bind(...roleIds).all<{ id: string; permission: string | null }>();
+  const perms = new Set<Permission>();
+  for (const r of results) {
+    if (r.id === ADMIN_ROLE_ID) ALL_PERMISSIONS.forEach((x) => perms.add(x));
+    else if (r.permission && isPermission(r.permission)) perms.add(r.permission);
+  }
+  assertHolds(p, perms, action);
+}
+
+/**
+ * An email has at most one pending invitation, so issuing a new one (or renewing an old one) withdraws
+ * the others. Refuse when the caller could not have issued one of those (e.g. an invitations.manage-only
+ * user replacing a pending staff invitation).
+ */
+async function assertMayReplacePending(db: D1Database, p: Principal, email: string, exceptId: string | null) {
+  const { results } = await db.prepare(
+    `SELECT * FROM account_invitations WHERE email = ? AND accepted_at IS NULL AND revoked_at IS NULL AND id != ?`,
+  ).bind(email.trim().toLowerCase(), exceptId ?? "").all<AccountInvitationRow>();
+  for (const other of results) {
+    if (invitationState(other) !== "pending") continue;
+    try {
+      await assertCanIssue(db, p, other, "replace it");
+    } catch {
+      fail(409, `This email already has a pending ${other.kind} invitation that you can't replace`);
+    }
+  }
+}
+
+/** Union of the permissions of everyone holding `roleId` (so a role edit can't demote someone with more access than you). */
+async function holdersPermissions(db: D1Database, roleId: string): Promise<Set<Permission>> {
+  const { results } = await db.prepare(
+    `SELECT DISTINCT ur2.role_id, rp.permission FROM user_roles ur
+       JOIN user_roles ur2 ON ur2.user_id = ur.user_id
+       LEFT JOIN role_permissions rp ON rp.role_id = ur2.role_id
+     WHERE ur.role_id = ?`,
+  ).bind(roleId).all<{ role_id: string; permission: string | null }>();
+  const perms = new Set<Permission>();
+  for (const r of results) {
+    if (r.role_id === ADMIN_ROLE_ID) ALL_PERMISSIONS.forEach((x) => perms.add(x));
+    else if (r.permission && isPermission(r.permission)) perms.add(r.permission);
+  }
+  return perms;
+}
+
 async function getInvitation(db: D1Database, id: string): Promise<AccountInvitationRow> {
   const r = await db.prepare("SELECT * FROM account_invitations WHERE id = ?").bind(id).first<AccountInvitationRow>();
   if (!r) fail(404, "Invitation not found");
@@ -158,6 +216,19 @@ async function emailAccountInvite(env: Env, inv: AccountInvitationRow, url: stri
       : "An account has been created for you so you can take tests and keep your results in one place.";
   return sendMail(env, linkMail(inv.email, inv.kind === "staff" ? "Your invitation to Ardhamaindha?" : "Create your Ardhamaindha? account",
     intro, "Accept the invitation", url, `This link works until ${inv.expires_at.slice(0, 10)} and can be used once.`));
+}
+
+export const PENDING_STAFF =
+  "This email has a pending staff invitation. Send a private link instead; once they accept, their tests also appear under My tests.";
+
+/**
+ * True when giving this person an account would run into a pending staff invitation (checked before any
+ * test session is created, so a refused invitation leaves nothing behind).
+ */
+export async function hasPendingStaffInvitation(db: D1Database, person: PersonRow): Promise<boolean> {
+  if (person.user_id) return false;
+  if (await db.prepare("SELECT 1 FROM auth_user WHERE email = ?").bind(person.email).first()) return false;
+  return (await findPendingInvitation(db, person.email))?.kind === "staff";
 }
 
 /**
@@ -188,6 +259,8 @@ export async function ensureParticipantAccount(
     return { status: "has_account", invitation_id: null, accept_url: null, email };
   }
   const pending = await findPendingInvitation(env.DB, person.email);
+  // Never renew (and hand out the link of) a staff invitation from the test-taker flow.
+  if (pending?.kind === "staff") fail(409, PENDING_STAFF);
   const { row, token } = pending
     ? await renewAccountInvitation(env, pending, opts.days)
     : await createAccountInvitation(env, { email: person.email, name: person.name, kind: "participant", personId: person.id, createdBy: actorId, days: opts.days });
@@ -232,7 +305,10 @@ export const access = new Hono<AppEnv>()
     const current = (await rolePermissions(c.env.DB, [role.id])).get(role.id)!.permissions;
     assertHolds(p, current, "edit this role");
     const perms = input.permissions ? checkPermissionIds(input.permissions) : null;
-    if (perms) assertHolds(p, perms, "give this role those permissions");
+    if (perms) {
+      assertHolds(p, perms, "give this role those permissions");
+      assertHolds(p, await holdersPermissions(c.env.DB, role.id), "change the permissions of a role held by people with more access than you");
+    }
     if (input.name && input.name.toLowerCase() !== role.name.toLowerCase()) {
       const clash = await c.env.DB.prepare("SELECT id FROM roles WHERE name = ? COLLATE NOCASE AND id != ?").bind(input.name, role.id).first();
       if (clash) fail(409, `A role named "${input.name}" already exists`);
@@ -256,6 +332,7 @@ export const access = new Hono<AppEnv>()
     if (role.is_system) fail(409, "The Admin role can't be deleted");
     const current = (await rolePermissions(c.env.DB, [role.id])).get(role.id)!.permissions;
     assertHolds(principal(c), current, "delete this role");
+    assertHolds(principal(c), await holdersPermissions(c.env.DB, role.id), "delete a role held by people with more access than you");
     await c.env.DB.prepare("DELETE FROM roles WHERE id = ? AND is_system = 0").bind(role.id).run();
     return c.body(null, 204);
   })
@@ -281,6 +358,7 @@ export const access = new Hono<AppEnv>()
     const p = principal(c);
     const target = await getUser(db, c.req.param("id"));
     if (target.kind !== "staff") fail(409, "Only staff users can hold roles");
+    await assertCanManageUser(c, p, target, "change roles of");
     const wanted = [...new Set(c.req.valid("json").role_ids)];
     const current = parseJson<{ id: string }[]>(target.roles_json, []).map((r) => r.id);
     const toAdd = wanted.filter((r) => !current.includes(r));
@@ -357,6 +435,7 @@ export const access = new Hono<AppEnv>()
     if (await db.prepare("SELECT id FROM auth_user WHERE email = ?").bind(input.email).first()) {
       fail(409, "An account with this email already exists");
     }
+    await assertMayReplacePending(db, p, input.email, null);
     let personId: string | null = null;
     let roleIds: string[] = [];
     if (input.kind === "staff") {
@@ -380,8 +459,7 @@ export const access = new Hono<AppEnv>()
 
   .post("/invitations/:id/revoke", requirePermission("users.manage", "invitations.manage"), async (c) => {
     const inv = await getInvitation(c.env.DB, c.req.param("id"));
-    const perm = invitePermission(inv.kind);
-    if (!principal(c).permissions.has(perm)) fail(403, `You need the "${perm}" permission`);
+    await assertCanIssue(c.env.DB, principal(c), inv, "revoke this invitation");
     const state = invitationState(inv);
     if (state !== "pending" && state !== "expired") fail(409, `This invitation is already ${state}`);
     await c.env.DB.prepare("UPDATE account_invitations SET revoked_at = ? WHERE id = ? AND accepted_at IS NULL").bind(nowIso(), inv.id).run();
@@ -390,11 +468,12 @@ export const access = new Hono<AppEnv>()
 
   /** New link (and expiry) for a pending or expired invitation; the previous link stops working. */
   .post("/invitations/:id/renew", requirePermission("users.manage", "invitations.manage"), json(renewInviteRequest), async (c) => {
+    const p = principal(c);
     const inv = await getInvitation(c.env.DB, c.req.param("id"));
-    const perm = invitePermission(inv.kind);
-    if (!principal(c).permissions.has(perm)) fail(403, `You need the "${perm}" permission`);
+    await assertCanIssue(c.env.DB, p, inv, "renew this invitation");
     const state = invitationState(inv);
     if (state !== "pending" && state !== "expired") fail(409, `This invitation is already ${state}`);
+    await assertMayReplacePending(c.env.DB, p, inv.email, inv.id);
     if (await c.env.DB.prepare("SELECT id FROM auth_user WHERE email = ?").bind(inv.email).first()) fail(409, "An account with this email already exists");
     const input = c.req.valid("json");
     const { row, token } = await renewAccountInvitation(c.env, inv, input.expires_in_days);
@@ -421,6 +500,7 @@ export const access = new Hono<AppEnv>()
     const person = await c.env.DB.prepare("SELECT id, name, email, kind, user_id FROM people WHERE id = ?").bind(c.req.param("id")).first<PersonRow>();
     if (!person) fail(404, "Person not found");
     if (person.user_id) fail(409, "This person already has an account");
+    if (await hasPendingStaffInvitation(c.env.DB, person)) fail(409, PENDING_STAFF);
     const input = c.req.valid("json");
     const r = await ensureParticipantAccount(c.env, person, appOrigin(c.env, c.req.url), principal(c).actorId, { notify: input.notify, days: input.expires_in_days });
     return c.json({ person_id: person.id, status: r.status, invitation_id: r.invitation_id, accept_url: r.accept_url, email: r.email }, r.status === "invited" ? 201 : 200);

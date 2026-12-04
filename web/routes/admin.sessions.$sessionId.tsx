@@ -114,7 +114,7 @@ function SessionPage() {
           )
         }
       />
-      <div className="grid gap-6">
+      <div className="grid gap-6 [&>*]:min-w-0">
         <p className="sr-only" role="status" aria-live="polite">
           {evaluating ? "Evaluation in progress." : s.status === "evaluated" ? "Evaluation finished." : ""}
         </p>

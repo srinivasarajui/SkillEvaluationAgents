@@ -28,6 +28,8 @@ export default defineConfig(async () => {
                   BETTER_AUTH_SECRET: "test-secret-0123456789-abcdefghijklmnopqrstuvwxyz",
                   LLM_DEFAULT: "mock:mock",
                   AI_GATEWAY_ID: "",
+                  // Requests use https://example.com; print emails to the console as local development does.
+                  MAIL_CONSOLE: "on",
                 },
               },
             }),

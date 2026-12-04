@@ -7,6 +7,19 @@ export type Focus = (typeof FOCUSES)[number];
 
 export type SessionStatus =
   | "invited" | "in_progress" | "completed" | "evaluating" | "evaluated" | "failed" | "revoked" | "expired";
+
+/**
+ * Where the evaluation of an ended session stands, for the test taker: "pending" while it is being
+ * evaluated, "failed" when the evaluation could not finish (the team shares results), "done" when the
+ * report is ready. null while the test has not ended.
+ */
+export type EvaluationState = "pending" | "failed" | "done";
+export function evaluationState(status: SessionStatus): EvaluationState | null {
+  if (status === "evaluated") return "done";
+  if (status === "failed") return "failed";
+  if (status === "completed" || status === "evaluating") return "pending";
+  return null;
+}
 export type EndReason = "finished_early" | "time_up" | "max_questions" | "exhausted";
 export type Recommendation = "strong_yes" | "yes" | "lean_no" | "no";
 

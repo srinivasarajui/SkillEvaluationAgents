@@ -1,20 +1,24 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import { PageHeader, usePageTitle } from "@/components/page";
-import { ReportView, type ReportData } from "@/components/report-view";
+import { ReportDelayed, ReportView, type ReportData } from "@/components/report-view";
 import { ErrorState, LoadingState } from "@/components/states";
 import { api, unwrap } from "@/lib/api";
+import { type PendingReport, reportDelayed, reportRefetchInterval } from "@/lib/report-status";
 
 export const Route = createFileRoute("/me/reports/$sessionId")({ component: MyReport });
 
 function MyReport() {
   const { sessionId } = Route.useParams();
+  const queryClient = useQueryClient();
+  const key = ["me", "report", sessionId];
   const q = useQuery({
-    queryKey: ["me", "report", sessionId],
-    queryFn: async () => (await unwrap(api.me.sessions[":id"].report.$get({ param: { id: sessionId } }))) as unknown as ReportData & { ready: boolean; test?: { title: string } },
-    refetchInterval: (query) => (query.state.data && !query.state.data.ready && query.state.dataUpdateCount < 60 ? 3000 : false),
+    queryKey: key,
+    queryFn: async () => (await unwrap(api.me.sessions[":id"].report.$get({ param: { id: sessionId } }))) as unknown as ReportData & PendingReport & { test?: { title: string } },
+    refetchInterval: reportRefetchInterval,
   });
+  const delayed = reportDelayed(q.data, queryClient.getQueryState(key)?.dataUpdateCount ?? 0);
   usePageTitle(q.data?.test?.title ? `Report: ${q.data.test.title}` : "Your report");
   return (
     <>
@@ -30,6 +34,8 @@ function MyReport() {
         <LoadingState label="Loading your report" />
       ) : q.isError ? (
         <ErrorState error={q.error} onRetry={() => q.refetch()} />
+      ) : delayed ? (
+        <ReportDelayed />
       ) : !q.data.ready ? (
         <p role="status" aria-live="polite" className="text-muted-foreground">
           Your report is being prepared. This page updates by itself.
