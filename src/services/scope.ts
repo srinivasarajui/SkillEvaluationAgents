@@ -445,8 +445,11 @@ export async function listScopeItems(db: D1Database, ownerKind: "topic" | "test"
  * Items a topic (plus the given sub-topics) passes on: its chips, plus terms inferred from its name (always,
  * unless excluded) and from descriptions (only when there are no include chips at all).
  */
-export async function inheritedItems(db: D1Database, vocab: Vocabulary, topic: TopicRow, subtopics: TopicRow[]): Promise<ScopeItem[]> {
-  const chips = await listScopeItems(db, "topic", [topic.id, ...subtopics.map((s) => s.id)]);
+export async function inheritedItems(
+  db: D1Database, vocab: Vocabulary, topic: TopicRow, subtopics: TopicRow[], override?: { ownerId: string; items: ScopeItem[] },
+): Promise<ScopeItem[]> {
+  let chips = await listScopeItems(db, "topic", [topic.id, ...subtopics.map((s) => s.id)]);
+  if (override) chips = [...chips.filter((c) => c.owner_id !== override.ownerId), ...override.items];
   const hasIncludes = chips.some((c) => c.mode === "include");
   const texts = [topic, ...subtopics].flatMap((t) => [
     { text: t.name, description: false },
@@ -467,13 +470,24 @@ async function topicRows(db: D1Database, topicId: string): Promise<{ topic: Topi
  * Effective scope of a bank topic, or of a sub-topic (its own chips plus its parent's). `subtopicIds` null means
  * the topic alone; for a sub-topic id as `topicId`, the parent is loaded and the sub-topic added.
  */
-export async function topicScope(db: D1Database, vocab: Vocabulary, topicId: string, subtopicIds: string[] | null = null): Promise<EffectiveScope> {
+export async function topicScope(
+  db: D1Database, vocab: Vocabulary, topicId: string, subtopicIds: string[] | null = null,
+  override?: { ownerId: string; items: ScopeItem[] },
+): Promise<EffectiveScope> {
+  return resolveScope(vocab, await topicInherited(db, vocab, topicId, subtopicIds, override));
+}
+
+/** The items a topic (or a sub-topic with its parent) contributes, before resolution. See topicScope. */
+export async function topicInherited(
+  db: D1Database, vocab: Vocabulary, topicId: string, subtopicIds: string[] | null = null,
+  override?: { ownerId: string; items: ScopeItem[] },
+): Promise<ScopeItem[]> {
   const t = await db.prepare("SELECT * FROM topics WHERE id = ?").bind(topicId).first<TopicRow>();
-  if (!t) return resolveScope(vocab, []);
-  if (t.parent_id) return topicScope(db, vocab, t.parent_id, [t.id]);
+  if (!t) return [];
+  if (t.parent_id) return topicInherited(db, vocab, t.parent_id, [t.id], override);
   const rows = await topicRows(db, topicId);
   const subs = subtopicIds ? rows!.subs.filter((s) => subtopicIds.includes(s.id)) : [];
-  return resolveScope(vocab, await inheritedItems(db, vocab, t, subs));
+  return inheritedItems(db, vocab, t, subs, override);
 }
 
 /** Version key for a question's scope: the topic's plus the sub-topic's scope_version. */
