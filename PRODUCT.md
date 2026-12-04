@@ -8,8 +8,8 @@ web
 
 ## Users
 
-- **Primary: people taking a test.** Job candidates (hiring) and VASISTA employees (internal skill checks). They open a private invitation link, often on a phone or laptop, and take one timed, adaptive technical assessment. Their experience is the priority.
-- **Secondary: evaluators.** Hiring managers and tech leads who define topics and sub-topics, build the question bank, create and publish tests, invite people, and read scores and reports (admin console).
+- **Primary: people taking a test.** Job candidates (hiring) and Vasista employees (internal skill checks). External candidates open a private invitation link; employees have accounts by default, and take one timed, adaptive technical assessment. Their experience is the priority. Tests are taken laptop-first; phones must work for non-coding tests.
+- **Secondary: staff (evaluators and admins).** They sign in to the admin console, which opens on an activity dashboard (tests taken, scores by topic, pass rates). Hiring managers and tech leads who define topics and sub-topics, build the question bank, create and publish tests, invite people, and read scores and reports (admin console).
 
 ## Product Purpose
 
@@ -35,13 +35,19 @@ An adaptive test (difficulty follows a per-topic ability estimate) that probes u
 
 ## Brand Commitments
 
-- Brand name: **VASISTA**.
-- Logo, colors and tone of voice have not been provided yet; do not invent them.
+- Company: **Vasista**. Product name: **Ardhamaindha?** (Telugu అర్థమైందా?, "Got it? Understood?"), the classic Telugu-movie classroom line. Written as "Ardhamaindha? by Vasista"; the question mark is part of the name.
+- The name is deliberately playful and rooted in Telugu film pop culture; the experience stays serious about fairness and never mocks the test taker.
+- Logo, colors and tone of voice have not been provided yet; do not invent them. Trademark clearance for the name is still open.
 
 ## Evidence on Hand
 
 - Requirements: `docs/REQUIREMENTS.md`.
 - No testimonials, customer names, benchmarks or validity studies exist; do not fabricate any.
+
+## Experience anti-goals
+
+- Exam-hall stress: loud timers, red warnings, surveillance vibes.
+- A generic SaaS template look with nothing that says Ardhamaindha? or Vasista.
 
 ## Product Principles
 
