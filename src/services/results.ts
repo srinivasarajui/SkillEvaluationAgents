@@ -164,3 +164,19 @@ export async function loadReport(db: D1Database, session: SessionRow, test: Test
       : null,
   };
 }
+
+/** The test taker's own view of their results, as the test's report_visibility allows (FR-33). */
+export async function takerReport(db: D1Database, session: SessionRow, test: TestRow) {
+  const r = await loadReport(db, session, test);
+  const full = test.report_visibility === "candidate_full";
+  return {
+    overall_score: r.overall_score,
+    overall_level: r.overall_level,
+    topic_scores: r.topic_scores,
+    report: r.report && {
+      coverage: r.report.coverage,
+      summary: r.report.summary,
+      ...(full ? { topics: r.report.topics, learning_plan: r.report.learning_plan } : {}),
+    },
+  };
+}

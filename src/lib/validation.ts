@@ -1,22 +1,25 @@
-import type { Context } from "hono";
+import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
+import { questionBody } from "./questions";
 import { FOCUSES, QUESTION_TYPES } from "./types";
 import { fail } from "./util";
 
-/** Parse and validate a JSON request body; 400 for bad JSON, 422 with readable issues for invalid data. */
-export async function body<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer<T>> {
-  let raw: unknown;
-  try {
-    raw = await c.req.json();
-  } catch {
-    fail(400, "Request body must be valid JSON");
-  }
-  const parsed = schema.safeParse(raw);
-  if (!parsed.success) {
-    fail(422, parsed.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "));
-  }
-  return parsed.data;
-}
+export const formatIssues = (issues: readonly z.core.$ZodIssue[]) =>
+  issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ");
+
+/**
+ * Typed request validation (feeds hc<AppType>): 400 for malformed JSON, 422 "path: message; ..." for invalid data.
+ * Bodies sent without a JSON content type validate as {}.
+ */
+export const json = <T extends z.ZodType>(schema: T) =>
+  zValidator("json", schema, (r) => {
+    if (!r.success) fail(422, formatIssues(r.error.issues));
+  });
+
+export const query = <T extends z.ZodType>(schema: T) =>
+  zValidator("query", schema, (r) => {
+    if (!r.success) fail(422, formatIssues(r.error.issues));
+  });
 
 const text = (max: number) => z.string().trim().max(max);
 
@@ -34,6 +37,21 @@ export const questionMeta = z.object({
 });
 
 export const questionStatusUpdate = z.object({ status: z.enum(["draft", "active", "retired"]) });
+
+/** New bank question: placement (topic, sub-topic, status) plus the typed question body. */
+export const questionCreate = z.intersection(questionMeta, questionBody);
+
+/** Question edit: only `status` (status change), or any body fields to merge into the stored question. */
+export const questionPatch = z.looseObject({ status: z.enum(["draft", "active", "retired"]).optional() });
+
+export const questionListQuery = z.object({
+  topic_id: z.string().optional(),
+  subtopic_id: z.string().optional(),
+  type: z.string().optional(),
+  status: z.string().optional(),
+  source: z.string().optional(),
+  limit: z.string().optional(),
+});
 
 export const generateRequest = z.object({
   topic_id: z.string().min(1),
@@ -86,6 +104,11 @@ export const inviteRequest = z.object({
   email: z.string().trim().toLowerCase().pipe(z.email()).pipe(z.string().max(320)),
   kind: z.enum(["candidate", "employee"]).optional(),
   expires_in_days: z.number().int().min(1).max(90).optional(),
+  /** "account": the person takes the test from their account (My tests); "link": a private link only.
+   *  Default: employee → account, candidate → link. */
+  delivery: z.enum(["account", "link"]).optional(),
+  /** Email the invitation (default true). The link is always returned to the admin as well. */
+  notify: z.boolean().default(true),
 });
 
 export const itemOverride = z.object({
@@ -113,4 +136,56 @@ export const sessionEvents = z.object({
     )
     .min(1)
     .max(50),
+});
+
+// ---- Accounts, roles and users ------------------------------------------------------------------
+export const emailField = z.string().trim().toLowerCase().pipe(z.email()).pipe(z.string().max(320));
+
+const idList = z.array(z.string().min(1).max(100)).max(50);
+
+export const accountInviteRequest = z.object({
+  email: emailField,
+  name: text(200).default(""),
+  kind: z.enum(["staff", "participant"]),
+  /** Staff only: roles granted when the invitation is accepted. */
+  role_ids: idList.default([]),
+  expires_in_days: z.number().int().min(1).max(90).optional(),
+  notify: z.boolean().default(true),
+});
+
+export const renewInviteRequest = z.object({
+  expires_in_days: z.number().int().min(1).max(90).optional(),
+  notify: z.boolean().default(true),
+});
+
+export const acceptInviteRequest = z.object({
+  username: z.string().trim().min(3).max(30).regex(/^[a-zA-Z0-9_.]+$/, "use letters, digits, '.' and '_' only"),
+  password: z.string().min(10).max(128),
+  name: text(200).min(1).optional(),
+});
+
+export const roleCreate = z.object({
+  name: text(60).min(1),
+  description: text(500).default(""),
+  permissions: z.array(z.string().min(1)).max(100).default([]),
+});
+export const roleUpdate = z.object({
+  name: text(60).min(1).optional(),
+  description: text(500).optional(),
+  permissions: z.array(z.string().min(1)).max(100).optional(),
+});
+
+export const userRolesUpdate = z.object({ role_ids: idList });
+export const banRequest = z.object({ reason: text(500).optional() });
+export const userListQuery = z.object({
+  kind: z.enum(["staff", "participant"]).optional(),
+  q: z.string().max(200).optional(),
+});
+export const invitationListQuery = z.object({
+  kind: z.enum(["staff", "participant"]).optional(),
+  state: z.enum(["pending", "accepted", "revoked", "expired", "all"]).default("pending"),
+});
+export const convertToAccountRequest = z.object({
+  expires_in_days: z.number().int().min(1).max(90).optional(),
+  notify: z.boolean().default(true),
 });

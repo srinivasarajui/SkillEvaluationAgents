@@ -1,8 +1,12 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { AppEnv, Env } from "./env";
+import { getAuth } from "./auth/auth";
+import { csrfForCookies } from "./auth/principal";
 import { LlmError } from "./llm/types";
 import { admin } from "./routes/admin";
+import { invitations } from "./routes/invitations";
+import { me } from "./routes/me";
 import { session } from "./routes/session";
 import { closeExpiredSessions } from "./services/session";
 
@@ -16,13 +20,25 @@ app.use("/api/*", async (c, next) => {
   c.header("X-Content-Type-Options", "nosniff");
 });
 
-app.get("/api/health", (c) => c.json({ ok: true }));
-app.route("/api/admin", admin);
-app.route("/api/session", session);
+// CSRF: cookie-carrying writes must come from an allowed origin (hono/csrf). Bearer-key calls carry no cookie.
+app.use("/api/*", csrfForCookies());
+
+/** Chained so the frontend can call the API with typed hc<AppType> clients. */
+const routes = app
+  .on(["GET", "POST"], "/api/auth/*", (c) => getAuth(c.env, c.req.raw).handler(c.req.raw))
+  .get("/api/health", (c) => c.json({ ok: true }))
+  .route("/api/me", me)
+  .route("/api/invitations", invitations)
+  .route("/api/admin", admin)
+  .route("/api/session", session);
+
+/** Typed API surface for `hc<AppType>()` (hono/client). */
+export type AppType = typeof routes;
+
 app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
 
 app.onError((err, c) => {
-  if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
+  if (err instanceof HTTPException) return c.json({ error: err.message || (err.status === 403 ? "Forbidden" : "Request failed") }, err.status);
   if (err instanceof LlmError) return c.json({ error: err.message }, 502);
   console.error(err);
   return c.json({ error: "Internal server error" }, 500);

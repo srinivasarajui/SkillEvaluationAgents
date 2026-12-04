@@ -13,6 +13,7 @@ export default defineConfig(async () => {
           bindings: {
             TEST_MIGRATIONS: migrations,
             ADMIN_API_KEY: "test-admin-key",
+            BETTER_AUTH_SECRET: "test-secret-0123456789-abcdefghijklmnopqrstuvwxyz",
             LLM_DEFAULT: "mock:mock",
             AI_GATEWAY_ID: "",
           },

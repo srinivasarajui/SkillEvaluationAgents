@@ -1,21 +1,29 @@
 import { Hono } from "hono";
 import type { AppEnv, Env } from "../env";
+import { createAccountInvitation, findPendingInvitation, renewAccountInvitation } from "../auth/invitations";
+import { acceptInviteUrl, appOrigin } from "../lib/links";
+import { linkMail, sendMail } from "../lib/mailer";
 import type { ItemRow, SessionRow, TestRow } from "../lib/types";
 import { addMs, fail, nowIso, parseJson, sha256Hex } from "../lib/util";
-import { answerRequest, body, sessionEvents } from "../lib/validation";
-import { loadReport } from "../services/results";
+import { answerRequest, json, sessionEvents } from "../lib/validation";
+import { takerReport } from "../services/results";
 import {
   answerItem, endSession, GRACE_MS, listItems, loadCtx, openNextItem, remainingMs, type NextResult, type SessionCtx,
 } from "../services/session";
 
 /** Test-taker API, scoped to one session by its unguessable token. */
-export const session = new Hono<AppEnv>();
-
 const MAX_EVENTS = 500;
+
+/** How soon a test taker may ask for another "create your account" email. */
+const ACCOUNT_EMAIL_COOLDOWN_MS = 10 * 60_000;
 
 async function resolve(env: Env, token: string): Promise<SessionCtx> {
   if (!token || token.length < 20 || token.length > 100) fail(404, "Invitation not found");
-  const s = await env.DB.prepare("SELECT * FROM sessions WHERE token_hash = ?").bind(await sha256Hex(token)).first<SessionRow>();
+  const hash = await sha256Hex(token);
+  // The private link token, or the account link token shown under "My tests" (see src/lib/links.ts).
+  const s =
+    (await env.DB.prepare("SELECT * FROM sessions WHERE token_hash = ?").bind(hash).first<SessionRow>()) ??
+    (await env.DB.prepare("SELECT * FROM sessions WHERE account_token_hash = ?").bind(hash).first<SessionRow>());
   if (!s) fail(404, "Invitation not found");
   if (s.status === "invited" && Date.parse(s.invite_expires_at) < Date.now()) {
     await env.DB.prepare("UPDATE sessions SET status = 'expired' WHERE id = ? AND status = 'invited'").bind(s.id).run();
@@ -78,97 +86,113 @@ async function respondNext(env: Env, ctx: SessionCtx, next: NextResult) {
   return { ...state(ctx), item: publicItem(next.item, ctx, number) };
 }
 
-session.get("/:token", async (c) => {
-  const ctx = await resolve(c.env, c.req.param("token"));
-  const person = await c.env.DB.prepare("SELECT name FROM people WHERE id = ?").bind(ctx.session.person_id).first<{ name: string }>();
-  const t = ctx.test;
-  return c.json({
-    ...state(ctx),
-    person_name: person?.name ?? "",
-    test: {
-      title: t.title,
-      description: t.description,
-      duration_minutes: t.duration_minutes,
-      topics: ctx.plans.map((p) => ({
-        name: ctx.topics.get(p.topicId)?.name ?? "",
-        subtopics: p.subtopicIds.map((id) => ctx.topics.get(id)?.name ?? ""),
-      })),
-      question_types: parseJson<string[]>(t.question_types_json, []),
-      followups: t.followups_enabled === 1,
-      report_available_to_you: t.report_visibility !== "evaluator",
-    },
+export const session = new Hono<AppEnv>()
+  .get("/:token", async (c) => {
+    const ctx = await resolve(c.env, c.req.param("token"));
+    const person = await c.env.DB.prepare("SELECT name FROM people WHERE id = ?").bind(ctx.session.person_id).first<{ name: string }>();
+    const t = ctx.test;
+    return c.json({
+      ...state(ctx),
+      person_name: person?.name ?? "",
+      test: {
+        title: t.title,
+        description: t.description,
+        duration_minutes: t.duration_minutes,
+        topics: ctx.plans.map((p) => ({
+          name: ctx.topics.get(p.topicId)?.name ?? "",
+          subtopics: p.subtopicIds.map((id) => ctx.topics.get(id)?.name ?? ""),
+        })),
+        question_types: parseJson<string[]>(t.question_types_json, []),
+        followups: t.followups_enabled === 1,
+        report_available_to_you: t.report_visibility !== "evaluator",
+      },
+    });
+  })
+
+  .post("/:token/start", async (c) => {
+    const ctx = await resolve(c.env, c.req.param("token"));
+    const s = ctx.session;
+    if (s.status === "invited") {
+      if (ctx.test.status !== "published") fail(409, "This test is no longer available");
+      const started = nowIso();
+      const deadline = addMs(started, ctx.test.duration_minutes * 60_000);
+      const res = await c.env.DB.prepare(
+        "UPDATE sessions SET status = 'in_progress', started_at = ?, deadline_at = ? WHERE id = ? AND status = 'invited'",
+      ).bind(started, deadline, s.id).run();
+      if (res.meta.changes) Object.assign(s, { status: "in_progress", started_at: started, deadline_at: deadline });
+      else Object.assign(s, await c.env.DB.prepare("SELECT * FROM sessions WHERE id = ?").bind(s.id).first<SessionRow>());
+    }
+    requireInProgress(s);
+    return c.json(await respondNext(c.env, ctx, await openNextItem(c.env, ctx, await listItems(c.env.DB, s.id))));
+  })
+
+  .get("/:token/current", async (c) => {
+    const ctx = await resolve(c.env, c.req.param("token"));
+    if (ctx.session.status !== "in_progress") return c.json({ ...state(ctx), item: null });
+    return c.json(await respondNext(c.env, ctx, await openNextItem(c.env, ctx, await listItems(c.env.DB, ctx.session.id))));
+  })
+
+  .post("/:token/answer", json(answerRequest), async (c) => {
+    const ctx = await resolve(c.env, c.req.param("token"));
+    requireInProgress(ctx.session);
+    const input = c.req.valid("json");
+    const next = await answerItem(c.env, ctx, input.item_id, input);
+    return c.json(await respondNext(c.env, ctx, next));
+  })
+
+  .post("/:token/finish", async (c) => {
+    const ctx = await resolve(c.env, c.req.param("token"));
+    if (ctx.session.status === "in_progress") await endSession(c.env, ctx.session, "finished_early");
+    else requireInProgress(ctx.session);
+    return c.json(state(ctx));
+  })
+
+  .post("/:token/events", json(sessionEvents), async (c) => {
+    const ctx = await resolve(c.env, c.req.param("token"));
+    requireInProgress(ctx.session);
+    const input = c.req.valid("json");
+    const n = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM session_events WHERE session_id = ?").bind(ctx.session.id).first<{ n: number }>();
+    const events = input.events.slice(0, Math.max(0, MAX_EVENTS - (n?.n ?? 0)));
+    if (events.length) {
+      await c.env.DB.batch(events.map((e) =>
+        c.env.DB.prepare("INSERT INTO session_events (session_id, type, detail) VALUES (?, ?, ?)").bind(ctx.session.id, e.type, e.detail)));
+    }
+    return c.json({ recorded: events.length });
+  })
+
+  /** FR-33: the taker's own report, as the test's visibility allows. */
+  .get("/:token/report", async (c) => {
+    const ctx = await resolve(c.env, c.req.param("token"));
+    const t: TestRow = ctx.test;
+    if (t.report_visibility === "evaluator") fail(403, "Results for this test are shared by the evaluation team");
+    if (ctx.session.status !== "evaluated") return c.json({ ...state(ctx), ready: false }, 202);
+    return c.json({ ...state(ctx), ready: true, ...(await takerReport(c.env.DB, ctx.session, t)) });
+  })
+
+  /**
+   * "Create an account to keep your results": emails the person a one-time link to create a participant
+   * account for the email this invitation was sent to (holding the link alone is not enough).
+   */
+  .post("/:token/account", async (c) => {
+    const ctx = await resolve(c.env, c.req.param("token"));
+    const person = await c.env.DB.prepare("SELECT id, name, email, user_id FROM people WHERE id = ?").bind(ctx.session.person_id)
+      .first<{ id: string; name: string; email: string; user_id: string | null }>();
+    if (!person) fail(404, "Invitation not found");
+    if (person.user_id || (await c.env.DB.prepare("SELECT 1 FROM auth_user WHERE email = ?").bind(person.email).first())) {
+      fail(409, "You already have an account. Sign in to see your tests and results.");
+    }
+    const pending = await findPendingInvitation(c.env.DB, person.email);
+    if (pending?.kind === "staff") fail(409, "You already have a pending invitation. Please check your inbox.");
+    if (pending && Date.now() - Date.parse(pending.created_at) < ACCOUNT_EMAIL_COOLDOWN_MS) {
+      fail(429, "We sent you a link a few minutes ago. Please check your inbox.");
+    }
+    const { row, token } = pending
+      ? await renewAccountInvitation(c.env, pending)
+      : await createAccountInvitation(c.env, { email: person.email, name: person.name, kind: "participant", personId: person.id, createdBy: "self" });
+    if (pending) await c.env.DB.prepare("UPDATE account_invitations SET created_at = ? WHERE id = ?").bind(nowIso(), row.id).run();
+    const mail = await sendMail(c.env, linkMail(person.email, "Create your Ardhamaindha? account",
+      "You asked to create an account so you can keep your test results in one place.", "Create your account",
+      acceptInviteUrl(appOrigin(c.env, c.req.url), token), `This link works until ${row.expires_at.slice(0, 10)} and can be used once.`));
+    const [local = "", domain = ""] = person.email.split("@");
+    return c.json({ sent: mail.sent, email_hint: `${local.slice(0, 1)}***@${domain}` }, 202);
   });
-});
-
-session.post("/:token/start", async (c) => {
-  const ctx = await resolve(c.env, c.req.param("token"));
-  const s = ctx.session;
-  if (s.status === "invited") {
-    if (ctx.test.status !== "published") fail(409, "This test is no longer available");
-    const started = nowIso();
-    const deadline = addMs(started, ctx.test.duration_minutes * 60_000);
-    const res = await c.env.DB.prepare(
-      "UPDATE sessions SET status = 'in_progress', started_at = ?, deadline_at = ? WHERE id = ? AND status = 'invited'",
-    ).bind(started, deadline, s.id).run();
-    if (res.meta.changes) Object.assign(s, { status: "in_progress", started_at: started, deadline_at: deadline });
-    else Object.assign(s, await c.env.DB.prepare("SELECT * FROM sessions WHERE id = ?").bind(s.id).first<SessionRow>());
-  }
-  requireInProgress(s);
-  return c.json(await respondNext(c.env, ctx, await openNextItem(c.env, ctx, await listItems(c.env.DB, s.id))));
-});
-
-session.get("/:token/current", async (c) => {
-  const ctx = await resolve(c.env, c.req.param("token"));
-  if (ctx.session.status !== "in_progress") return c.json({ ...state(ctx), item: null });
-  return c.json(await respondNext(c.env, ctx, await openNextItem(c.env, ctx, await listItems(c.env.DB, ctx.session.id))));
-});
-
-session.post("/:token/answer", async (c) => {
-  const ctx = await resolve(c.env, c.req.param("token"));
-  requireInProgress(ctx.session);
-  const input = await body(c, answerRequest);
-  const next = await answerItem(c.env, ctx, input.item_id, input);
-  return c.json(await respondNext(c.env, ctx, next));
-});
-
-session.post("/:token/finish", async (c) => {
-  const ctx = await resolve(c.env, c.req.param("token"));
-  if (ctx.session.status === "in_progress") await endSession(c.env, ctx.session, "finished_early");
-  else requireInProgress(ctx.session);
-  return c.json(state(ctx));
-});
-
-session.post("/:token/events", async (c) => {
-  const ctx = await resolve(c.env, c.req.param("token"));
-  requireInProgress(ctx.session);
-  const input = await body(c, sessionEvents);
-  const n = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM session_events WHERE session_id = ?").bind(ctx.session.id).first<{ n: number }>();
-  const events = input.events.slice(0, Math.max(0, MAX_EVENTS - (n?.n ?? 0)));
-  if (events.length) {
-    await c.env.DB.batch(events.map((e) =>
-      c.env.DB.prepare("INSERT INTO session_events (session_id, type, detail) VALUES (?, ?, ?)").bind(ctx.session.id, e.type, e.detail)));
-  }
-  return c.json({ recorded: events.length });
-});
-
-/** FR-33: the taker's own report, as the test's visibility allows. */
-session.get("/:token/report", async (c) => {
-  const ctx = await resolve(c.env, c.req.param("token"));
-  const t: TestRow = ctx.test;
-  if (t.report_visibility === "evaluator") fail(403, "Results for this test are shared by the evaluation team");
-  if (ctx.session.status !== "evaluated") return c.json({ ...state(ctx), ready: false }, 202);
-  const r = await loadReport(c.env.DB, ctx.session, t);
-  const full = t.report_visibility === "candidate_full";
-  return c.json({
-    ...state(ctx),
-    ready: true,
-    overall_score: r.overall_score,
-    overall_level: r.overall_level,
-    topic_scores: r.topic_scores,
-    report: r.report && {
-      coverage: r.report.coverage,
-      summary: r.report.summary,
-      ...(full ? { topics: r.report.topics, learning_plan: r.report.learning_plan } : {}),
-    },
-  });
-});

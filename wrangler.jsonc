@@ -3,6 +3,8 @@
   "name": "skill-evaluation-agents",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-15",
+  // Better Auth needs node:crypto (password hashing) and AsyncLocalStorage, at build time and at runtime.
+  "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
 
   // Static UI (admin console + candidate test page). API routes hit the Worker first.
@@ -46,10 +48,25 @@
     // AI Gateway name: routes Workers AI calls through it (logs, caching, rate limits);
     // required for the anthropic and gateway-compat providers. Leave empty to call Workers AI directly.
     "AI_GATEWAY_ID": "",
-    "INVITE_TTL_DAYS": "7"
+    "INVITE_TTL_DAYS": "7",
+    // Public origin of the app (links in emails, SSO callbacks). Empty = the origin each request came in on.
+    "AUTH_BASE_URL": "",
+    // Extra origins allowed to make cookie-authenticated calls, comma-separated (e.g. "http://localhost:5173").
+    "TRUSTED_ORIGINS": "",
+    // Email sender, e.g. "Ardhamaindha? <no-reply@your-domain>". Needed for Resend or the EMAIL binding;
+    // without a provider, emails (with their links) are printed to the Worker console.
+    "MAIL_FROM": "",
+    // Entra ID tenant for Microsoft SSO: "common", "organizations", or your tenant id.
+    "MICROSOFT_TENANT_ID": "common"
   }
+  // Optional Cloudflare Email Service binding (Workers Paid, onboarded sending domain):
+  // "send_email": [{ "name": "EMAIL" }],
   // Secrets (npx wrangler secret put <NAME>; locally in .dev.vars):
-  //   ADMIN_API_KEY      — required, protects /api/admin
+  //   BETTER_AUTH_SECRET — required for sign-in: 32+ random bytes (openssl rand -base64 32)
+  //   ADMIN_API_KEY      — optional break-glass / automation bearer for /api/admin (all permissions)
+  //   GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET       — optional, enables "Sign in with Google"
+  //   MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET — optional, enables "Sign in with Microsoft"
+  //   RESEND_API_KEY     — optional, sends emails through Resend
   //   AI_GATEWAY_TOKEN   — if the gateway is authenticated
   //   ANTHROPIC_API_KEY  — only for BYOK (omit when the key is stored in the gateway / Unified Billing)
   //   GATEWAY_PROVIDER_API_KEY — provider key for gateway-compat, if not stored in the gateway

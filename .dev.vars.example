@@ -1,3 +1,17 @@
 ADMIN_API_KEY=change-me-local-admin-key
+# Signs session cookies. Any long random string locally; generate a real one for production:
+#   openssl rand -base64 32
+BETTER_AUTH_SECRET=change-me-local-auth-secret-at-least-32-chars
 # Run fully offline with deterministic fake agents:
 # LLM_DEFAULT=mock:mock
+# A separate frontend dev server (e.g. Vite) calling this API with cookies:
+# TRUSTED_ORIGINS=http://localhost:5173
+# AUTH_BASE_URL=http://localhost:5173
+# Optional SSO (enabled only when both values are set):
+# GOOGLE_CLIENT_ID=
+# GOOGLE_CLIENT_SECRET=
+# MICROSOFT_CLIENT_ID=
+# MICROSOFT_CLIENT_SECRET=
+# Optional email (otherwise emails and their links are printed to the console):
+# MAIL_FROM=Ardhamaindha? <no-reply@example.com>
+# RESEND_API_KEY=

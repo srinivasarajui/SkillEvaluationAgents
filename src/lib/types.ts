@@ -90,6 +90,8 @@ export interface SessionRow {
   workflow_id: string | null;
   error: string | null;
   created_at: string;
+  delivery: "link" | "account";
+  account_token_hash: string | null;
 }
 
 export interface ItemRow {

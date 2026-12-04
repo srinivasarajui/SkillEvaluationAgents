@@ -106,3 +106,73 @@ export const taker = {
 export async function setDeadline(sessionId: string, msFromNow: number) {
   await env.DB.prepare("UPDATE sessions SET deadline_at = ? WHERE id = ?").bind(new Date(Date.now() + msFromNow).toISOString(), sessionId).run();
 }
+
+// ---- Accounts ------------------------------------------------------------------------------------------
+export const ORIGIN = "https://example.com";
+
+export interface Res {
+  status: number;
+  json: any;
+  headers: Headers;
+}
+
+/** Request with an optional session cookie (and no admin key). */
+export async function req(
+  path: string,
+  init: { method?: string; body?: unknown; cookie?: string; headers?: Record<string, string>; raw?: string; bearer?: string } = {},
+): Promise<Res> {
+  const headers: Record<string, string> = { "Content-Type": "application/json", ...init.headers };
+  if (init.cookie) headers.Cookie = init.cookie;
+  if (init.bearer) headers.Authorization = `Bearer ${init.bearer}`;
+  const res = await exports.default.fetch(`${ORIGIN}${path}`, {
+    method: init.method ?? (init.body === undefined && init.raw === undefined ? "GET" : "POST"),
+    headers,
+    body: init.raw ?? (init.body === undefined ? undefined : JSON.stringify(init.body)),
+  });
+  const text = await res.text();
+  let json: any = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    json = { _raw: text };
+  }
+  return { status: res.status, json, headers: res.headers };
+}
+
+/** "name=value; name2=value2" from a response's Set-Cookie headers. */
+export const cookieFrom = (headers: Headers) => headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+
+let ip = 1;
+/** A fresh client IP per call so Better Auth's sign-in rate limit (3 per 10 s per IP) doesn't trip tests. */
+export const nextIp = () => `10.0.${Math.floor(ip / 250)}.${(ip++ % 250) + 1}`;
+
+export async function signIn(username: string, password: string, clientIp = nextIp()) {
+  const r = await req("/api/auth/sign-in/username", { body: { username, password }, headers: { "cf-connecting-ip": clientIp } });
+  return { ...r, cookie: cookieFrom(r.headers) };
+}
+
+export const PASSWORD = "correct-horse-battery";
+
+/** Create a role through the API (admin key) and return its id. */
+export async function makeRole(permissions: string[], name = uniq("Role")) {
+  const r = await call("/api/admin/roles", { body: { name, permissions } });
+  if (r.status !== 201) throw new Error(`role: ${r.status} ${JSON.stringify(r.json)}`);
+  return r.json.role.id as string;
+}
+
+/**
+ * Create an account the real way: invitation (admin key) → accept (sets the session cookie).
+ * `permissions` creates a one-off role; `roleIds` grants existing roles (staff only).
+ */
+export async function makeUser(opts: { kind?: "staff" | "participant"; permissions?: string[]; roleIds?: string[]; email?: string } = {}) {
+  const kind = opts.kind ?? "staff";
+  const roleIds = [...(opts.roleIds ?? []), ...(opts.permissions ? [await makeRole(opts.permissions)] : [])];
+  const email = opts.email ?? `${uniq("u").replace(/\s/g, "")}@example.com`;
+  const inv = await call("/api/admin/invitations", { body: { email, name: "Test User", kind, role_ids: roleIds, notify: false } });
+  if (inv.status !== 201) throw new Error(`invite: ${inv.status} ${JSON.stringify(inv.json)}`);
+  const token = (inv.json.accept_url as string).split("#")[1]!;
+  const username = uniq("user").replace(/\s/g, "_");
+  const acc = await req(`/api/invitations/${token}/accept`, { body: { username, password: PASSWORD } });
+  if (acc.status !== 201) throw new Error(`accept: ${acc.status} ${JSON.stringify(acc.json)}`);
+  return { id: acc.json.user.id as string, email, username, password: PASSWORD, cookie: cookieFrom(acc.headers), invitationId: inv.json.invitation.id as string };
+}
