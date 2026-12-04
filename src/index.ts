@@ -12,6 +12,7 @@ import { me } from "./routes/me";
 import { proctoring } from "./routes/proctoring";
 import { scope } from "./routes/scope";
 import { session } from "./routes/session";
+import { purgeProctoringData } from "./services/proctoring";
 import { closeExpiredSessions } from "./services/session";
 
 export { EvaluationWorkflow } from "./workflows/evaluation";
@@ -62,5 +63,7 @@ export default {
   /** Cron: close sessions whose time ran out and expire stale invitations (NFR-5). */
   async scheduled(_controller, env, ctx) {
     ctx.waitUntil(closeExpiredSessions(env).then((n) => n && console.log(`closed ${n} expired session(s)`)));
+    // Proctoring retention: snapshots and raw events older than 90 days.
+    ctx.waitUntil(purgeProctoringData(env).then((r) => (r.snapshots || r.events) && console.log(`purged ${r.snapshots} snapshot(s), ${r.events} proctoring event(s)`)));
   },
 } satisfies ExportedHandler<Env>;

@@ -99,6 +99,8 @@ const testFields = z.object({
   max_followups: z.number().int().min(0).max(3),
   report_visibility: z.enum(["evaluator", "candidate_summary", "candidate_full"]),
   topics: z.array(testTopic).min(1).max(20),
+  /** Online proctoring. Create default: hiring "browser", internal "off". */
+  proctoring_level: z.enum(["off", "browser", "camera"]),
 });
 
 export const testCreate = testFields.extend({
@@ -112,6 +114,7 @@ export const testCreate = testFields.extend({
   followups_enabled: testFields.shape.followups_enabled.default(true),
   max_followups: testFields.shape.max_followups.default(1),
   report_visibility: testFields.shape.report_visibility.optional(),
+  proctoring_level: testFields.shape.proctoring_level.optional(),
 });
 export const testUpdate = testFields.partial();
 
@@ -125,6 +128,12 @@ export const inviteRequest = z.object({
   delivery: z.enum(["account", "link"]).optional(),
   /** Email the invitation (default true). The link is always returned to the admin as well. */
   notify: z.boolean().default(true),
+  /** Per-invitation proctoring override (e.g. an accessibility accommodation), with the reason. Omit to use the test's level. */
+  proctoring_level: z.enum(["off", "browser", "camera"]).optional(),
+  proctoring_override_reason: text(500).optional(),
+}).refine((v) => !v.proctoring_level || !!v.proctoring_override_reason, {
+  path: ["proctoring_override_reason"],
+  message: "Give a reason for changing the proctoring level",
 });
 
 export const itemOverride = z.object({
