@@ -5,12 +5,18 @@ import { getAuth, ssoProviders } from "./auth/auth";
 import { csrfForCookies } from "./auth/principal";
 import { LlmError } from "./llm/types";
 import { admin } from "./routes/admin";
+import { agents } from "./routes/agents";
+import { bank } from "./routes/bank";
 import { invitations } from "./routes/invitations";
 import { me } from "./routes/me";
+import { proctoring } from "./routes/proctoring";
+import { scope } from "./routes/scope";
 import { session } from "./routes/session";
 import { closeExpiredSessions } from "./services/session";
 
 export { EvaluationWorkflow } from "./workflows/evaluation";
+export { BankBuildWorkflow } from "./workflows/bankBuild";
+export { StaffAgent } from "./agents/staff/agent";
 
 const app = new Hono<AppEnv>();
 
@@ -32,8 +38,12 @@ const routes = app
     c.json({ password: true, sso: ssoProviders(c.env), configured: !!c.env.BETTER_AUTH_SECRET }))
   .route("/api/me", me)
   .route("/api/invitations", invitations)
+  .route("/api/admin/scope", scope)
+  .route("/api/admin/bank", bank)
   .route("/api/admin", admin)
-  .route("/api/session", session);
+  .route("/api/session", session)
+  .route("/api/proctoring", proctoring)
+  .route("/api/agents", agents);
 
 /** Typed API surface for `hc<AppType>()` (hono/client). */
 export type AppType = typeof routes;

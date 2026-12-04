@@ -10,4 +10,11 @@ describe("staff navigation", () => {
     expect(visibleNav(me(["users.manage", "roles.manage"])).map((n) => n.label)).toEqual(["Users", "Roles"]);
     expect(visibleNav(me([]))).toEqual([]);
   });
+
+  it("shows bank builds and assistants only with their permissions", () => {
+    expect(visibleNav(me(["questions.review"])).map((n) => n.label)).toEqual(["Bank builds"]);
+    expect(visibleNav(me(["questions.manage"])).map((n) => n.label)).toEqual(["Question bank", "Bank builds", "Topics"]);
+    expect(visibleNav(me(["agents.use"])).map((n) => n.label)).toEqual(["Assistants"]);
+    expect(visibleNav(me(["proctoring.view", "cohorts.manage"]))).toEqual([]);
+  });
 });

@@ -9,7 +9,7 @@ Speed rules: prefer free tools already on the stack; prefer code we can test off
 | Need | Choice | Why |
 |---|---|---|
 | Agent framework | **Cloudflare Agents SDK** (`agents` 0.34.1) | Owner's decision. Durable Objects with state, scheduling, WebSocket chat, Workflows integration. Free tier covers dev. |
-| Staff chat agents (Question Author, Test Builder) | `AIChatAgent` + `useAgentChat` from `agents/ai-chat-agent` / `agents/react`, AI SDK `ai` 7 tools with **human approval** for writes | Built into the Agents SDK we already add; no extra protocol. **AG-UI is deferred** (0.x package, 1 day old). |
+| Staff chat agents (Question Author, Test Builder) | `AIChatAgent` + `useAgentChat` from `@cloudflare/ai-chat` 0.12.3 / `@cloudflare/ai-chat/react` (in `agents` 0.34.1 the old `agents/ai-chat-agent` and `agents/ai-react` entries only throw; `@ai-sdk/react` 4.0.181 matches `ai` 7.0.177), AI SDK `ai` 7 tools with **human approval** for writes | Built into the Agents SDK we already add; no extra protocol. **AG-UI is deferred** (0.x package, 1 day old). |
 | Model | Workers AI `@cf/openai/gpt-oss-120b` via the existing `provider:model` router; `mock:mock` offline | Free allowance, already wired. |
 | Calibrator | Code-first: engine recommendation + seeded RNG + guardrails G1–G7; the LLM Calibrator is optional behind `AGENT_RUNTIME` (`off` default in tests, `on` per test) and always falls back to the engine | Fast, deterministic, testable. |
 | Session runtime | Keep the Worker + D1 session path (proven, tested). `SessionAgent` Durable Object is **deferred** (§6). | Biggest risk and slowest part of the spec; the owner-visible behaviour (adaptive, surprises, exposure) does not need it. |

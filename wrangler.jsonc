@@ -29,14 +29,30 @@
   // Workers AI (default LLM provider) — also used to resolve AI Gateway URLs.
   "ai": { "binding": "AI" },
 
-  // Durable, retried post-session evaluation (grading leftovers, scores, report).
+  // Durable, retried post-session evaluation (grading leftovers, scores, report), and multi-level
+  // question bank builds (batches of up to 5; progress in D1 bank_builds).
   "workflows": [
     {
       "name": "skill-evaluation-workflow",
       "binding": "EVALUATION_WORKFLOW",
       "class_name": "EvaluationWorkflow"
+    },
+    {
+      "name": "bank-build-workflow",
+      "binding": "BANK_BUILD_WORKFLOW",
+      "class_name": "BankBuildWorkflow"
     }
   ],
+
+  // Private bucket for consented proctoring snapshots. Create with: npx wrangler r2 bucket create skill-eval-snapshots
+  "r2_buckets": [{ "binding": "SNAPSHOTS", "bucket_name": "skill-eval-snapshots" }],
+
+  // Staff chat assistants (Agents SDK). Reached only through Hono (/api/agents), never the SDK's default routes.
+  // Binding name matches the class name (StaffAgent -> STAFF_AGENT). Migration tags are append-only.
+  "durable_objects": {
+    "bindings": [{ "name": "STAFF_AGENT", "class_name": "StaffAgent" }]
+  },
+  "migrations": [{ "tag": "v1-staff-agent", "new_sqlite_classes": ["StaffAgent"] }],
 
   // Close sessions whose time ran out while the taker was away.
   "triggers": { "crons": ["*/5 * * * *"] },
@@ -50,6 +66,9 @@
     // required for the anthropic and gateway-compat providers. Leave empty to call Workers AI directly.
     "AI_GATEWAY_ID": "",
     "INVITE_TTL_DAYS": "7",
+    // LLM Calibrator: "off" (the engine decides) or "on" (the agent proposes within guardrails; the engine is
+    // the fallback). Tests can override it per test.
+    "AGENT_RUNTIME": "off",
     // Public origin of the app (links in emails, SSO callbacks). Empty = the origin each request came in on.
     "AUTH_BASE_URL": "",
     // Extra origins allowed to make cookie-authenticated calls, comma-separated (e.g. "http://localhost:5173").
