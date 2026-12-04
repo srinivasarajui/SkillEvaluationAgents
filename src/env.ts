@@ -1,8 +1,12 @@
+import type { Principal } from "./auth/principal";
+
 export interface Env {
   DB: D1Database;
   AI: Ai;
   ASSETS: Fetcher;
   EVALUATION_WORKFLOW: Workflow<EvaluationParams>;
+  /** Optional Cloudflare Email Service binding ("send_email" in wrangler.jsonc). */
+  EMAIL?: SendEmail;
 
   /** Agent → model mapping, "provider:model" (see src/llm/router.ts). */
   LLM_DEFAULT?: string;
@@ -19,7 +23,31 @@ export interface Env {
   GATEWAY_PROVIDER_API_KEY?: string;
 
   INVITE_TTL_DAYS?: string;
-  ADMIN_API_KEY: string;
+  /** Break-glass / automation bearer key for /api/admin: acts with every permission. Secret, optional. */
+  ADMIN_API_KEY?: string;
+
+  // ---- Sign-in (Better Auth) ----
+  /** Signs session cookies and derives account links. 32+ random bytes. Secret, required for sign-in. */
+  BETTER_AUTH_SECRET?: string;
+  /** Public origin of the app, e.g. https://ardhamaindha.example.com (links in emails, OAuth callbacks). Defaults to the request origin. */
+  AUTH_BASE_URL?: string;
+  /** Extra origins allowed to call the API with cookies, comma-separated (e.g. a Vite dev server). */
+  TRUSTED_ORIGINS?: string;
+  /** "off" disables Better Auth's sign-in rate limiting (not recommended outside tests). */
+  AUTH_RATE_LIMIT?: string;
+  /** SSO: enabled only when both id and secret are set. Secrets. */
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  MICROSOFT_CLIENT_ID?: string;
+  MICROSOFT_CLIENT_SECRET?: string;
+  /** Entra ID tenant: "common" (default), "organizations", or a tenant id to allow only your organisation. */
+  MICROSOFT_TENANT_ID?: string;
+
+  // ---- Email ----
+  /** Sender, e.g. "Ardhamaindha? <no-reply@example.com>". Required for Resend and the EMAIL binding. */
+  MAIL_FROM?: string;
+  /** Resend API key. Secret, optional. Without any provider, emails are printed to the console. */
+  RESEND_API_KEY?: string;
 }
 
 export interface EvaluationParams {
@@ -28,4 +56,4 @@ export interface EvaluationParams {
   regrade?: boolean;
 }
 
-export type AppEnv = { Bindings: Env };
+export type AppEnv = { Bindings: Env; Variables: { principal: Principal | null } };
