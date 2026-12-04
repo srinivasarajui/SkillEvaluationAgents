@@ -1,0 +1,56 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "skill-evaluation-agents",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-15",
+  "observability": { "enabled": true },
+
+  // Static UI (admin console + candidate test page). API routes hit the Worker first.
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+
+  // Relational data. Create with: npx wrangler d1 create skill-eval-db
+  // then paste the returned database_id below.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "skill-eval-db",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  // Workers AI (default LLM provider) — also used to resolve AI Gateway URLs.
+  "ai": { "binding": "AI" },
+
+  // Durable, retried post-session evaluation (grading leftovers, scores, report).
+  "workflows": [
+    {
+      "name": "skill-evaluation-workflow",
+      "binding": "EVALUATION_WORKFLOW",
+      "class_name": "EvaluationWorkflow"
+    }
+  ],
+
+  // Close sessions whose time ran out while the taker was away.
+  "triggers": { "crons": ["*/5 * * * *"] },
+
+  "vars": {
+    // Model per agent as "provider:model". Providers: workers-ai (default), anthropic (via AI Gateway),
+    // gateway-compat (any provider via AI Gateway), mock (offline). LLM_GENERATOR / LLM_GRADER /
+    // LLM_REPORTER override LLM_DEFAULT for one agent, e.g. "anthropic:claude-opus-5-5".
+    "LLM_DEFAULT": "workers-ai:@cf/openai/gpt-oss-120b",
+    // AI Gateway name: routes Workers AI calls through it (logs, caching, rate limits);
+    // required for the anthropic and gateway-compat providers. Leave empty to call Workers AI directly.
+    "AI_GATEWAY_ID": "",
+    "INVITE_TTL_DAYS": "7"
+  }
+  // Secrets (npx wrangler secret put <NAME>; locally in .dev.vars):
+  //   ADMIN_API_KEY      — required, protects /api/admin
+  //   AI_GATEWAY_TOKEN   — if the gateway is authenticated
+  //   ANTHROPIC_API_KEY  — only for BYOK (omit when the key is stored in the gateway / Unified Billing)
+  //   GATEWAY_PROVIDER_API_KEY — provider key for gateway-compat, if not stored in the gateway
+}
