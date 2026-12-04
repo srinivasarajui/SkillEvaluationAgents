@@ -13,13 +13,14 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { ProctoringGate } from "@/features/proctoring/intro";
+import { TakerProctoringSummary, useTakeProctoring } from "@/features/proctoring/take";
 import { api, ApiError, errorMessage, unwrap } from "@/lib/api";
 import { TYPE_LABELS } from "@/lib/format";
 import { type PendingReport, reportDelayed, reportRefetchInterval } from "@/lib/report-status";
 import { AnswerInput } from "./answer-input";
 import { END_TEST_COPY, finishedCopy } from "./finish";
 import { useHeartbeat } from "./heartbeat";
-import { useIntegritySignals } from "./integrity";
 import { Timer } from "./timer";
 import { type Answer, answerPayload, initialAnswer, isEmptyAnswer, type TakeInfo, type TakeState } from "./types";
 
@@ -160,7 +161,6 @@ function Intro({ token, info }: { token: string; info: TakeInfo }) {
               Question types: {types}.{t.followups ? " After a written or coding answer you may get a short follow-up about your reasoning." : ""}
             </li>
             <li>It's fine not to know everything. Answer as well as you can, and explain your reasoning where asked.</li>
-            <li>Switching tabs and pasting are noted for the reviewers. They don't change your score.</li>
           </ul>
         </section>
         {start.isError && (
@@ -169,11 +169,7 @@ function Intro({ token, info }: { token: string; info: TakeInfo }) {
             <AlertDescription>{errorMessage(start.error)}</AlertDescription>
           </Alert>
         )}
-        <div>
-          <Button size="lg" onClick={() => start.mutate()} disabled={start.isPending}>
-            {start.isPending ? "Starting…" : "Start the assessment"}
-          </Button>
-        </div>
+        <ProctoringGate token={token} starting={start.isPending} onStart={() => start.mutate()} />
       </div>
     </TakeShell>
   );
@@ -198,7 +194,7 @@ function Runner({ token, info }: { token: string; info: TakeInfo }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const shownId = useRef<string | null>(null);
 
-  useIntegritySignals(token, !!item);
+  const proctoring = useTakeProctoring(token, item?.id ?? null);
   useHeartbeat(token, !!item);
 
   const ended = useCallback(() => queryClient.invalidateQueries({ queryKey: ["take", token], exact: true }), [queryClient, token]);
@@ -279,7 +275,16 @@ function Runner({ token, info }: { token: string; info: TakeInfo }) {
   const doSubmit = () => (isEmptyAnswer(item, answer) ? setConfirmEmpty(true) : submit.mutate());
 
   return (
-    <TakeShell title={info.test.title} progress={progress} aside={timer}>
+    <TakeShell
+      title={info.test.title}
+      progress={progress}
+      aside={
+        <>
+          {proctoring.indicator}
+          {timer}
+        </>
+      }
+    >
       <form
         className="grid gap-6 [&>*]:min-w-0"
         onSubmit={(e) => {
@@ -359,7 +364,10 @@ function Finished({ token, info }: { token: string; info: TakeInfo }) {
           <p className="text-muted-foreground">{copy.body}</p>
         </div>
         {copy.showReport ? (
-          <TakerReport token={token} />
+          <>
+            <TakerReport token={token} />
+            <TakerProctoringSummary token={token} />
+          </>
         ) : info.end_kind === "ended_early" ? null : (
           <p>The evaluation team will share the results with you.</p>
         )}

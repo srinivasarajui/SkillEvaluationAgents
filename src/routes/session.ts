@@ -6,6 +6,7 @@ import { linkMail, sendMail } from "../lib/mailer";
 import { evaluationState, type ItemRow, type SessionRow, type TestRow } from "../lib/types";
 import { addMs, fail, nowIso, parseJson, sha256Hex } from "../lib/util";
 import { answerRequest, json, sessionEvents } from "../lib/validation";
+import { recordSessionStart } from "../services/proctoring";
 import { takerReport } from "../services/results";
 import { newSeed } from "../engine/rng";
 import {
@@ -140,7 +141,10 @@ export const session = new Hono<AppEnv>()
         `UPDATE sessions SET status = 'in_progress', started_at = ?, deadline_at = ?, seed = ?, last_activity_at = ?
          WHERE id = ? AND status = 'invited'`,
       ).bind(started, deadline, seed, started, s.id).run();
-      if (res.meta.changes) Object.assign(s, { status: "in_progress", started_at: started, deadline_at: deadline, seed, last_activity_at: started });
+      if (res.meta.changes) {
+        Object.assign(s, { status: "in_progress", started_at: started, deadline_at: deadline, seed, last_activity_at: started });
+        await recordSessionStart(c.env, s.id, c.req.raw); // proctoring level, IP and browser at start
+      }
       else Object.assign(s, await c.env.DB.prepare("SELECT * FROM sessions WHERE id = ?").bind(s.id).first<SessionRow>());
     }
     requireInProgress(s);

@@ -12,6 +12,7 @@ import { me } from "./routes/me";
 import { proctoring } from "./routes/proctoring";
 import { scope } from "./routes/scope";
 import { session } from "./routes/session";
+import { purgeProctoringData } from "./services/proctoring";
 import { closeExpiredSessions } from "./services/session";
 import { runSteward, STEWARD_CRON } from "./services/steward";
 
@@ -65,5 +66,7 @@ export default {
     ctx.waitUntil(closeExpiredSessions(env).then((n) => n && console.log(`closed ${n} expired session(s)`)));
     // Weekly Bank Steward run: statistics and proposals for staff to review.
     if (controller.cron === STEWARD_CRON) ctx.waitUntil(runSteward(env, "cron").then((r) => console.log(`steward: ${r.created} proposal(s)`)));
+    // Proctoring retention: snapshots and raw events older than 90 days.
+    ctx.waitUntil(purgeProctoringData(env).then((r) => (r.snapshots || r.events) && console.log(`purged ${r.snapshots} snapshot(s), ${r.events} proctoring event(s)`)));
   },
 } satisfies ExportedHandler<Env>;

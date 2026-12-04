@@ -23,8 +23,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { CalibrationLog, EndStateNotice, endKindLabel, ExposureInfo } from "@/features/sessions/lifecycle";
+import { IntegrityPanel, LegacySignals } from "@/features/proctoring/integrity-panel";
 import { api, errorMessage, requestJson, unwrap } from "@/lib/api";
 import { END_REASON_LABELS, FOCUS_LABELS, formatDateTime, formatPercent, TYPE_LABELS } from "@/lib/format";
 import { can } from "@/lib/permissions";
@@ -141,7 +141,7 @@ function SessionPage() {
         <Evidence items={d.items} canReview={canReview && reEvaluable} sessionId={sessionId} />
         <CalibrationLog calibration={d.calibration} items={d.items} />
         <ExposureInfo exposure={d.exposure} session={s} items={d.items} />
-        <Integrity events={d.events as { type: string; detail: string; occurred_at: string }[]} />
+        {can(me, "proctoring.view") ? <IntegrityPanel sessionId={sessionId} /> : <LegacySignals events={d.events as { type: string; detail: string; occurred_at: string }[]} />}
       </div>
       <AlertDialog open={confirmRegrade} onOpenChange={setConfirmRegrade}>
         <AlertDialogContent>
@@ -344,64 +344,5 @@ function Override({ item, sessionId }: { item: Item; sessionId: string }) {
         </p>
       )}
     </form>
-  );
-}
-
-const EVENT_LABELS: Record<string, string> = {
-  blur: "Left the window",
-  focus: "Came back",
-  paste: "Pasted",
-  copy: "Copied",
-  visibility_hidden: "Switched tab",
-  fullscreen_exit: "Left full screen",
-};
-
-function Integrity({ events }: { events: { type: string; detail: string; occurred_at: string }[] }) {
-  const counts = events.reduce<Record<string, number>>((a, e) => ({ ...a, [e.type]: (a[e.type] ?? 0) + 1 }), {});
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Integrity signals</CardTitle>
-        <CardDescription>Context for reviewers. They never change the score.</CardDescription>
-      </CardHeader>
-      <CardContent className="grid gap-4">
-        {events.length === 0 ? (
-          <p className="text-sm text-muted-foreground">None recorded.</p>
-        ) : (
-          <>
-            <ul className="flex flex-wrap gap-2">
-              {Object.entries(counts).map(([k, v]) => (
-                <li key={k}>
-                  <Badge variant="outline">
-                    {EVENT_LABELS[k] ?? k}: {v}
-                  </Badge>
-                </li>
-              ))}
-            </ul>
-            <details>
-              <summary className="cursor-pointer text-sm font-medium">Show all {events.length}</summary>
-              <Table className="mt-2">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>When</TableHead>
-                    <TableHead>What</TableHead>
-                    <TableHead>Detail</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {events.map((e, k) => (
-                    <TableRow key={k}>
-                      <TableCell className="tabular-nums">{formatDateTime(e.occurred_at)}</TableCell>
-                      <TableCell>{EVENT_LABELS[e.type] ?? e.type}</TableCell>
-                      <TableCell className="text-muted-foreground">{e.detail || "–"}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </details>
-          </>
-        )}
-      </CardContent>
-    </Card>
   );
 }

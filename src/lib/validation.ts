@@ -107,6 +107,8 @@ const testFields = z.object({
   default_cohort_id: z.string().min(1).max(100).nullable(),
   exposure_window_days: z.number().int().min(1).max(3650),
   exposure_soft_cap: z.number().int().min(1).max(1000),
+  /** Online proctoring. Create default: hiring "browser", internal "off". */
+  proctoring_level: z.enum(["off", "browser", "camera"]),
 });
 
 export const testCreate = testFields.extend({
@@ -125,6 +127,7 @@ export const testCreate = testFields.extend({
   default_cohort_id: testFields.shape.default_cohort_id.default(null),
   exposure_window_days: testFields.shape.exposure_window_days.default(90),
   exposure_soft_cap: testFields.shape.exposure_soft_cap.default(3),
+  proctoring_level: testFields.shape.proctoring_level.optional(),
 });
 export const testUpdate = testFields.partial();
 
@@ -142,6 +145,12 @@ export const inviteRequest = z.object({
   cohort_id: z.string().min(1).max(100).nullish(),
   /** Team for employees; defaults to the person's team. Setting it also records the person in that team. */
   team_id: z.string().min(1).max(100).nullish(),
+  /** Per-invitation proctoring override (e.g. an accessibility accommodation), with the reason. Omit to use the test's level. */
+  proctoring_level: z.enum(["off", "browser", "camera"]).optional(),
+  proctoring_override_reason: text(500).optional(),
+}).refine((v) => !v.proctoring_level || !!v.proctoring_override_reason, {
+  path: ["proctoring_override_reason"],
+  message: "Give a reason for changing the proctoring level",
 });
 
 // ---- Cohorts and teams (exposure groups, FR-56..58) ------------------------------------------------

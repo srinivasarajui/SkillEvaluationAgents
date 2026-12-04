@@ -4,6 +4,7 @@ import { ArrowLeft } from "lucide-react";
 import { PageHeader, usePageTitle } from "@/components/page";
 import { ReportDelayed, ReportView, type ReportData } from "@/components/report-view";
 import { ErrorState, LoadingState } from "@/components/states";
+import { MyProctoringSummary } from "@/features/proctoring/take";
 import { api, unwrap } from "@/lib/api";
 import { type PendingReport, reportDelayed, reportRefetchInterval } from "@/lib/report-status";
 
@@ -41,7 +42,10 @@ function MyReport() {
           Your report is being prepared. This page updates by itself.
         </p>
       ) : (
-        <ReportView data={q.data} audience="taker" />
+        <div className="grid gap-8">
+          <ReportView data={q.data} audience="taker" />
+          <MyProctoringSummary sessionId={sessionId} />
+        </div>
       )}
     </>
   );

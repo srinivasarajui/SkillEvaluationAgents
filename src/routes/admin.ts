@@ -12,6 +12,7 @@ import {
   formatIssues, generateRequest, inviteRequest, itemOverride, json, query, questionCreate, questionListQuery, questionPatch,
   testCreate, testUpdate, topicCreate, topicUpdate,
 } from "../lib/validation";
+import { defaultLevelFor } from "../services/proctoring";
 import { loadReport, recomputeAndStore } from "../services/results";
 import { checkStoredQuestion, generateInScope, questionScopeStatements, snapshotTestScope } from "../services/scope";
 import { startEvaluation } from "../services/session";
@@ -237,7 +238,13 @@ const content = new Hono<AppEnv>()
         `SELECT s.id AS session_id, p.name AS person_name, t.title AS test_title, COUNT(*) AS n, MAX(e.occurred_at) AS at,
            group_concat(DISTINCT e.type) AS types
          FROM session_events e JOIN sessions s ON s.id = e.session_id JOIN tests t ON t.id = s.test_id JOIN people p ON p.id = s.person_id
-         GROUP BY s.id HAVING n >= ?1 ORDER BY at DESC LIMIT 10`,
+         GROUP BY s.id HAVING n >= ?1
+         UNION ALL
+         SELECT s.id, p.name, t.title, (SELECT COUNT(*) FROM proctor_events pe WHERE pe.session_id = s.id AND pe.severity != 'info'),
+           ir.computed_at, ir.level || ' proctoring concern'
+         FROM integrity_reviews ir JOIN sessions s ON s.id = ir.session_id JOIN tests t ON t.id = s.test_id JOIN people p ON p.id = s.person_id
+         WHERE ir.status = 'open' AND ir.level IN ('medium', 'high')
+         ORDER BY at DESC LIMIT 10`,
       ).bind(INTEGRITY_FLAG_EVENTS).all<{ session_id: string; person_name: string; test_title: string; n: number; at: string; types: string }>(),
       db.prepare(
         `SELECT s.id AS session_id, p.name AS person_name, t.title AS test_title, s.error, COALESCE(s.ended_at, s.created_at) AS at
@@ -478,6 +485,7 @@ const content = new Hono<AppEnv>()
         JSON.stringify([...new Set(input.question_types)]), input.source_mode, input.followups_enabled ? 1 : 0, input.max_followups, visibility,
         input.surprise_rate, input.agent_runtime, input.default_cohort_id, input.exposure_window_days, input.exposure_soft_cap),
       ...topicStmts(c.env.DB, id, input.topics),
+      c.env.DB.prepare("UPDATE tests SET proctoring_level = ? WHERE id = ?").bind(input.proctoring_level ?? defaultLevelFor(input.purpose), id),
     ]);
     return c.json({ test: await testDetail(c.env.DB, id) }, 201);
   })
@@ -510,6 +518,7 @@ const content = new Hono<AppEnv>()
       ...(input.topics
         ? [c.env.DB.prepare("DELETE FROM test_topics WHERE test_id = ?").bind(t.id), ...topicStmts(c.env.DB, t.id, input.topics)]
         : []),
+      ...(input.proctoring_level ? [c.env.DB.prepare("UPDATE tests SET proctoring_level = ? WHERE id = ?").bind(input.proctoring_level, t.id)] : []),
     ]);
     return c.json({ test: await testDetail(c.env.DB, t.id) });
   })
@@ -580,6 +589,10 @@ const content = new Hono<AppEnv>()
     await c.env.DB.prepare(
       "INSERT INTO sessions (id, test_id, person_id, token_hash, invite_expires_at, delivery, cohort_id, team_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     ).bind(sessionId, t.id, person.id, await sha256Hex(token), expires, delivery, cohortId ?? null, teamId ?? null).run();
+    if (input.proctoring_level) {
+      await c.env.DB.prepare("UPDATE sessions SET proctoring_level = ?, proctoring_override_reason = ? WHERE id = ?")
+        .bind(input.proctoring_level, input.proctoring_override_reason ?? null, sessionId).run();
+    }
 
     const origin = appOrigin(c.env, c.req.url);
     const url = takeUrl(origin, token);

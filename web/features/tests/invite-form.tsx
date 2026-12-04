@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
+import { ProctoringOverrideFields } from "@/features/proctoring/level-field";
 import { api, ApiError, errorMessage, unwrap } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import { cohortsQuery, teamsQuery } from "@/lib/queries";
@@ -29,13 +30,26 @@ const schema = z.object({
   cohort_id: z.string(),
   /** "" keeps the person's current team. */
   team_id: z.string(),
+  proctoring_level: z.enum(["", "off", "browser", "camera"]),
+  proctoring_override_reason: z.string().trim().max(500),
+}).refine((v) => !v.proctoring_level || !!v.proctoring_override_reason, {
+  path: ["proctoring_override_reason"],
+  message: "Give a reason for changing the proctoring level",
 });
 type Values = z.infer<typeof schema>;
 
-/** The request body: empty group choices are left out so the server applies its defaults. */
-export function inviteBody(v: Values) {
-  const { cohort_id, team_id, ...rest } = v;
-  return { ...rest, ...(cohort_id ? { cohort_id } : {}), ...(team_id ? { team_id } : {}) };
+/**
+ * The request body: empty group choices are left out so the server applies its defaults, and the proctoring
+ * override is sent only when a level was chosen (with its reason).
+ */
+export function inviteBody(v: Omit<Values, "proctoring_level" | "proctoring_override_reason"> & Partial<Pick<Values, "proctoring_level" | "proctoring_override_reason">>) {
+  const { cohort_id, team_id, proctoring_level, proctoring_override_reason, ...rest } = v;
+  return {
+    ...rest,
+    ...(cohort_id ? { cohort_id } : {}),
+    ...(team_id ? { team_id } : {}),
+    ...(proctoring_level ? { proctoring_level, proctoring_override_reason } : {}),
+  };
 }
 type Invited = InferResponseType<(typeof api.admin.tests)[":id"]["invitations"]["$post"], 201>;
 
@@ -48,7 +62,10 @@ export function InviteForm({ testId }: { testId: string }) {
   const [result, setResult] = useState<Invited | null>(null);
   const form = useForm<Values>({
     resolver: zodResolver(schema),
-    defaultValues: { name: "", email: "", kind: "candidate", delivery: "link", notify: true, cohort_id: "", team_id: "" },
+    defaultValues: {
+      name: "", email: "", kind: "candidate", delivery: "link", notify: true, cohort_id: "", team_id: "",
+      proctoring_level: "", proctoring_override_reason: "",
+    },
   });
   const cohorts = useQuery(cohortsQuery);
   const teams = useQuery(teamsQuery);
@@ -60,7 +77,7 @@ export function InviteForm({ testId }: { testId: string }) {
       setResult(r);
       form.reset({
         name: "", email: "", kind: form.getValues("kind"), delivery: form.getValues("delivery"), notify: form.getValues("notify"),
-        cohort_id: form.getValues("cohort_id"), team_id: "",
+        cohort_id: form.getValues("cohort_id"), team_id: "", proctoring_level: "", proctoring_override_reason: "",
       });
       void queryClient.invalidateQueries({ queryKey: ["tests", testId, "sessions"] });
       void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
@@ -153,6 +170,13 @@ export function InviteForm({ testId }: { testId: string }) {
               )}
             </div>
           )}
+          <ProctoringOverrideFields
+            testId={testId}
+            level={form.watch("proctoring_level")}
+            levelField={form.register("proctoring_level")}
+            reasonField={form.register("proctoring_override_reason")}
+            reasonError={errors.proctoring_override_reason?.message ?? fieldErrors.proctoring_override_reason}
+          />
           <Controller
             control={form.control}
             name="notify"
