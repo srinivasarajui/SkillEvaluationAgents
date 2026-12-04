@@ -4,6 +4,7 @@ import type { AppEnv, Env } from "../../env";
 import type { Permission } from "../../auth/permissions";
 import { loadAccess, type Principal } from "../../auth/principal";
 import { admin } from "../../routes/admin";
+import { scope } from "../../routes/scope";
 
 /**
  * Who the staff assistant acts for. Re-read from D1 on every turn and every tool call (never from agent
@@ -42,13 +43,22 @@ export async function requireStaffPermissions(env: Env, userId: string, ...perms
  * Call the admin API in-process as this principal, so the assistant goes through exactly the same
  * validation, permission checks and writes as the console.
  */
-export async function adminRequest(env: Env, p: Principal, method: string, path: string, body?: unknown) {
+export function adminRequest(env: Env, p: Principal, method: string, path: string, body?: unknown) {
+  return routerRequest(env, p, admin, method, path, body);
+}
+
+/** The same for the scope API (/api/admin/scope). */
+export function scopeRequest(env: Env, p: Principal, method: string, path: string, body?: unknown) {
+  return routerRequest(env, p, scope, method, path, body);
+}
+
+async function routerRequest(env: Env, p: Principal, router: Hono<AppEnv>, method: string, path: string, body?: unknown) {
   const app = new Hono<AppEnv>()
     .use("*", async (c, next) => {
       c.set("principal", p);
       await next();
     })
-    .route("/", admin);
+    .route("/", router);
   app.onError((err, c) => {
     if (err instanceof HTTPException) return c.json({ error: err.message || "Request failed" }, err.status);
     return c.json({ error: err instanceof Error ? err.message : "Request failed" }, 500);

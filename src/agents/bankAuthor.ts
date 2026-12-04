@@ -28,6 +28,8 @@ export interface AuthorBatch {
   notes?: string;
   /** Existing prompts in this topic to steer away from. */
   avoid?: string[];
+  /** SCOPE block from the scope model (what the questions may use and must leave out). */
+  scope?: string;
 }
 
 const focus = z.enum(FOCUSES);
@@ -134,6 +136,7 @@ export async function authorBatch(env: Env, batch: AuthorBatch): Promise<AuthorR
   const user = [
     `Write ${n} question(s), one per slot.`,
     `Topic: ${batch.topic.name}${batch.topic.description ? ` — ${batch.topic.description}` : ""}`,
+    batch.scope ? batch.scope : "",
     `Format: ${FORMAT[batch.type]}`,
     batch.type === "coding" && batch.language ? `Language: ${batch.language}` : "",
     batch.focus ? `Focus: ${batch.focus}` : `Focus: choose the most revealing of ${FOCUSES.join(", ")} per question and set "focus".`,

@@ -14,7 +14,7 @@ import {
 } from "../lib/validation";
 import { defaultLevelFor } from "../services/proctoring";
 import { loadReport, recomputeAndStore } from "../services/results";
-import { checkStoredQuestion, generateInScope, questionScopeStatements, snapshotTestScope } from "../services/scope";
+import { checkStoredQuestion, generateInScope, questionScopeStatements, sessionScopeSummary, snapshotTestScope } from "../services/scope";
 import { startEvaluation } from "../services/session";
 import { access, ensureParticipantAccount, hasPendingStaffInvitation, PENDING_STAFF, type PersonRow } from "./access";
 import { groups, personTeamId, setPersonTeam } from "./groups";
@@ -660,6 +660,15 @@ const content = new Hono<AppEnv>()
         .bind(s.cohort_id, s.team_id).first<{ cohort_name: string | null; team_name: string | null }>(),
     ]);
     const names = new Map(topics.results.map((t) => [t.id, t.name]));
+    const servedIds = items.results.map((i) => i.question_id).filter((x): x is string => !!x);
+    const [scopeInfo, scopeChecks] = await Promise.all([
+      sessionScopeSummary(db, test, names).catch((e) => (console.error("session scope summary failed", e), null)),
+      servedIds.length
+        ? db.prepare("SELECT id, scope_check FROM questions WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(servedIds))
+          .all<{ id: string; scope_check: string }>()
+        : Promise.resolve({ results: [] as { id: string; scope_check: string }[] }),
+    ]);
+    const scopeCheckOf = new Map(scopeChecks.results.map((r) => [r.id, r.scope_check]));
     const { token_hash: _omit, account_token_hash: _omit2, ...session } = s;
     return c.json({
       session: { ...session, cohort_name: groupNames?.cohort_name ?? null, team_name: groupNames?.team_name ?? null },
@@ -673,8 +682,11 @@ const content = new Hono<AppEnv>()
         content: parseJson(i.content_json, {}), answer_key: parseJson(i.answer_key_json, {}), response: parseJson(i.response_json, null),
         score: i.score, feedback: i.feedback, confidence: i.confidence, graded_by: i.graded_by,
         presented_at: i.presented_at, answered_at: i.answered_at,
+        scope_check: i.question_id ? scopeCheckOf.get(i.question_id) ?? null : null,
       })),
       events: events.results,
+      /** The scope the session ran under (frozen at publish) and how its questions were checked (FR-43, FR-46). */
+      scope: scopeInfo,
       /** One row per primary item: what the engine suggested, what was chosen and what was served (FR-62). */
       calibration: decisions.results.map((d) => {
         const target = parseJson<{ topic_id: string; subtopic_id: string | null; type: string; difficulty: number } | null>(d.target_json, null);

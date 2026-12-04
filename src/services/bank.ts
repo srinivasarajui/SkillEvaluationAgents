@@ -9,6 +9,7 @@ import {
   type Deficit, type PlanSlot, type ScopeCell, type Spread,
 } from "./bankPlan";
 import { DUPLICATE_THRESHOLD, minhash, nearest, shingles } from "./dedup";
+import { bankItemScope, checkBankDraft, questionScopeStatements, type CheckedItem } from "./scope";
 
 /**
  * Question bank builds, drafts review and the coverage matrix (WP D; REQUIREMENTS FR-49–53, ARCHITECTURE §7–8).
@@ -378,22 +379,57 @@ export interface BuildScopeJson {
   focus?: Focus;
   language?: string;
   notes?: string;
+  /** Scope as the staff assistant collected it; exclusions are enforced by the scope check for this build. */
+  scope?: { technologies: string[]; concepts: string[]; exclusions: string[] };
 }
 
 /**
  * The one entry point for starting a build (UI, staff agent, Steward). Re-validates the request, stores the
  * plan and its items, and starts BankBuildWorkflow. Returns the stored build.
  */
-export async function startBankBuild(env: Env, input: unknown, requestedBy: string, opts: { threadId?: string; parentBuildId?: string } = {}) {
+/** The staff assistant's scope as one line for the Author's notes. */
+export function staffScopeText(s: NonNullable<BuildScopeJson["scope"]>): string {
+  const parts = [
+    s.technologies.length ? `technologies: ${s.technologies.join(", ")}` : "",
+    s.concepts.length ? `concepts: ${s.concepts.join(", ")}` : "",
+    s.exclusions.length ? `leave out: ${s.exclusions.join(", ")}` : "",
+  ].filter(Boolean);
+  return parts.length ? `Scope from staff: ${parts.join("; ")}.` : "";
+}
+
+export interface StartBuildOptions {
+  threadId?: string;
+  parentBuildId?: string;
+  /** Scope the staff assistant collected (stored with the build; its exclusions are enforced). */
+  scope?: BuildScopeJson["scope"];
+  /**
+   * Explicit planned questions (the staff assistant's agreed table). They must fall inside the request's
+   * topic/sub-topics and types; they replace the spread's own allocation.
+   */
+  slots?: PlanSlot[];
+}
+
+export async function startBankBuild(env: Env, input: unknown, requestedBy: string, opts: StartBuildOptions = {}) {
   const parsed = buildRequest.safeParse(input);
   if (!parsed.success) fail(422, parsed.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "));
   const req = parsed.data;
   const plan = await planBuild(env.DB, req);
+  if (opts.slots) {
+    // A slot with no sub-topic is fine for any topic in the build ("the whole topic").
+    const rows = new Set(plan.scope.rows.flatMap((r) => [`${r.topic_id}|${r.subtopic_id ?? ""}`, `${r.topic_id}|`]));
+    const bad = opts.slots.find((s) => !rows.has(`${s.topic_id}|${s.subtopic_id ?? ""}`) || !plan.scope.types.includes(s.type));
+    if (bad) fail(422, "The planned questions do not match the build's topic, sub-topics or types");
+    if (opts.slots.length > MAX_BUILD_QUESTIONS) fail(422, `A build makes at most ${MAX_BUILD_QUESTIONS} questions`);
+    plan.slots = opts.slots;
+    plan.batches = batchSlots(opts.slots);
+    if (stepsFor(plan.batches.length) > MAX_STEPS) fail(422, "This plan needs too many steps for one build; make it smaller");
+  }
   if (!plan.slots.length) fail(422, req.spread.mode === "gaps" ? "There are no gaps to fill here" : "This plan has no questions");
   const id = newId("build");
   const scopeJson: BuildScopeJson = {
     label: plan.scope.label, target: req.target, topic_id: req.topic_id ?? null, subtopic_id: req.subtopic_id ?? null, type: req.type ?? null,
     types: plan.scope.types, focus: req.focus, language: req.language, notes: req.notes,
+    ...(opts.scope ? { scope: opts.scope } : {}),
   };
   const db = env.DB;
   const stmts: D1PreparedStatement[] = [
@@ -465,6 +501,8 @@ export async function cancelBuild(env: Env, buildId: string): Promise<boolean> {
 // ---- Code checks: validation, scope hook, near-duplicates ------------------------------------------------
 export interface ScopeCheckContext {
   testId: string | null;
+  /** Extra names to leave out for this build (from the staff assistant's "exclude" list). */
+  exclude?: string[];
   topic: { id: string; name: string; description: string };
   subtopic: { id: string; name: string; description: string } | null;
 }
@@ -475,17 +513,35 @@ export interface ScopeCheckResult {
   status: "pending" | "pass" | "fail";
   reason?: string;
   terms?: string[];
+  /** The scope model's full result, stored as question_terms with the draft. */
+  checked?: CheckedItem;
+  /** Scope version the check ran against. */
+  version?: number;
 }
 
 export type ScopeChecker = (env: Env, ctx: ScopeCheckContext, item: QuestionBody) => Promise<ScopeCheckResult>;
 
-const defaultScopeChecker: ScopeChecker = async () => ({ ok: true, status: "pending" });
+/**
+ * The scope model's check (FR-46): the test's (or topic's) effective scope, the code check, then the Scope Judge.
+ * A violation rejects the draft; a judge that could not run leaves it "pending" for a later re-check.
+ */
+export const scopeModelChecker: ScopeChecker = async (env, ctx, item) => {
+  const { checked, version } = await checkBankDraft(env, { testId: ctx.testId, topicId: ctx.topic.id, subtopicId: ctx.subtopic?.id ?? null, exclude: ctx.exclude }, item);
+  const status = checked.report.status;
+  return {
+    ok: status !== "fail",
+    status,
+    reason: status === "fail" ? checked.report.violations.map((v) => `${v.term}: ${v.reason}`).join("; ") || "outside the scope" : undefined,
+    terms: checked.report.uses,
+    checked,
+    version,
+  };
+};
+
+const defaultScopeChecker: ScopeChecker = scopeModelChecker;
 let scopeChecker: ScopeChecker = defaultScopeChecker;
 
-/**
- * Scope check hook (FR-46). Until the scope model (WP C) is wired in, every item passes as "pending".
- * Wire it with setScopeChecker(...) or by replacing the default here.
- */
+/** Scope check hook (FR-46). Defaults to the scope model; tests can swap it with setScopeChecker(...). */
 export function checkScope(env: Env, ctx: ScopeCheckContext, item: QuestionBody): Promise<ScopeCheckResult> {
   return scopeChecker(env, ctx, item);
 }
@@ -559,7 +615,7 @@ export async function buildStatus(db: D1Database, buildId: string) {
  * Code checks on one batch's generated bodies: schema and structure, scope hook, near-duplicates against
  * the bank (drafts and active questions of the topic) and against earlier items of this batch.
  */
-export async function checkBatch(env: Env, build: { test_id: string | null }, items: BuildItemRow[], generated: Map<string, QuestionBody | { error: string }>): Promise<Omit<DraftedBatch, "batch_no">> {
+export async function checkBatch(env: Env, build: { test_id: string | null; scope_json?: string }, items: BuildItemRow[], generated: Map<string, QuestionBody | { error: string }>): Promise<Omit<DraftedBatch, "batch_no">> {
   const accepted: DraftedItem[] = [];
   const rejected: { item_id: string; reason: string }[] = [];
   if (!items.length) return { accepted, rejected };
@@ -587,6 +643,7 @@ export async function checkBatch(env: Env, build: { test_id: string | null }, it
     }
     const scope = await checkScope(env, {
       testId: build.test_id,
+      exclude: parseJson<BuildScopeJson | null>(build.scope_json, null)?.scope?.exclusions,
       topic: { id: topic.id, name: topic.name, description: topic.description },
       subtopic: sub ? { id: sub.id, name: sub.name, description: sub.description } : null,
     }, v.body);
@@ -624,13 +681,17 @@ export async function draftBatch(env: Env, buildId: string, batchNo: number): Pr
   const { results: recent } = await env.DB.prepare(
     "SELECT prompt FROM questions WHERE topic_id = ? AND type = ? AND status != 'retired' ORDER BY created_at DESC LIMIT 25",
   ).bind(topic.id, items[0]!.type).all<{ prompt: string }>();
+  // The SCOPE block for the prompt: the test's scope when the build is for a test, else the topic's.
+  const scoped = await bankItemScope(env, { testId: build.test_id, topicId: topic.id, subtopicId: items.length === 1 ? items[0]!.subtopic_id : null })
+    .catch((e) => (console.error("scope for bank build failed", e), null));
   const results = await authorBatch(env, {
+    scope: scoped?.block,
     topic: { name: topic.name, description: topic.description },
     type: items[0]!.type,
     slots,
     focus: scope.focus,
     language: scope.language,
-    notes: scope.notes,
+    notes: [scope.notes, scope.scope ? staffScopeText(scope.scope) : ""].filter(Boolean).join("\n") || undefined,
     avoid: recent.map((r) => r.prompt),
   });
   const generated = new Map<string, QuestionBody | { error: string }>();
@@ -687,6 +748,7 @@ export async function persistBatch(env: Env, buildId: string, drafted: DraftedBa
       v.blind_solve, v.est_difficulty, JSON.stringify(a.minhash), JSON.stringify(flags)));
     const note = [flags.length ? flags.join(", ") : "", a.nearest && a.nearest.similarity >= SIMILAR_THRESHOLD ? `closest existing question ${Math.round(a.nearest.similarity * 100)}% similar (${a.nearest.id})` : ""]
       .filter(Boolean).join("; ");
+    if (a.scope.checked) stmts.push(...questionScopeStatements(db, qid, a.scope.checked, a.scope.version ?? 1));
     stmts.push(db.prepare("UPDATE bank_build_items SET status = ?, question_id = ?, reason = ?, updated_at = ? WHERE id = ? AND status = 'planned'")
       .bind(flags.length ? "flagged" : "made", qid, note || null, at, a.item_id));
   }
@@ -897,7 +959,11 @@ export async function recheckQuestion(env: Env, questionId: string) {
       topic: { id: topic.id, name: topic.name, description: topic.description },
       subtopic: sub ? { id: sub.id, name: sub.name, description: sub.description } : null,
     }, v.body);
-    if (row.scope_check !== "overridden") scopeStatus = scope.status;
+    if (row.scope_check !== "overridden") {
+      scopeStatus = scope.status;
+      // Keep the report and question_terms in step with the edited text (the status is written below).
+      if (scope.checked) await env.DB.batch(questionScopeStatements(env.DB, row.id, scope.checked, scope.version ?? 1));
+    }
     if (scope.status === "fail" && row.scope_check !== "overridden") flags.add("scope_fail");
     const near = nearest(v.body.prompt, await dedupPool(env.DB, row.topic_id, row.id));
     if (near && near.similarity >= DUPLICATE_THRESHOLD) flags.add("duplicate");

@@ -45,7 +45,7 @@ Sign in at `http://localhost:8787/login`. Staff land on the console (`/admin`), 
 | Ravi Reviewer | `reviewer` | `ardhamaindha-reviewer` | Custom **Reviewer** role: `dashboard.view`, `sessions.view`, `sessions.review` |
 | Asha Employee | `asha` | `ardhamaindha-asha` | Participant: sees only her own tests |
 
-It also creates the topics *JavaScript* and *SQL*, a published internal test **Sample: JavaScript and SQL basics** (10 minutes, 6 questions), and an invitation to it for Asha. The seed prints Asha's private link (`/take#…`), which stays the same across seeds. Running the seed again leaves existing users and data alone.
+It also creates the topics *JavaScript* and *SQL* with scope chips (plain JavaScript without TypeScript; standard SQL without PostgreSQL or MySQL), the cohort *Sample campus drive*, the team *Platform team* (Asha is in it), a published internal test **Sample: JavaScript and SQL basics** (10 minutes, 6 questions, Browser proctoring, so tick the consent box before Start), and an invitation to it for Asha. The seed prints Asha's private link (`/take#…`), which stays the same across seeds. Running the seed again leaves existing users and data alone.
 
 For a remote database, `npm run db:seed:remote` creates one Admin from `SEED_ADMIN_EMAIL`, `SEED_ADMIN_USERNAME` and `SEED_ADMIN_PASSWORD` (12+ characters), and nothing else.
 

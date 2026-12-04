@@ -2,7 +2,9 @@ import { tool } from "ai";
 import { z } from "zod";
 import type { Env } from "../../env";
 import { QUESTION_TYPES, type TopicRow } from "../../lib/types";
-import { requireStaffPermissions, adminRequest, ToolRefusal } from "./access";
+import type { Principal } from "../../auth/principal";
+import { loadVocabulary, lookupTerm } from "../../services/scope";
+import { requireStaffPermissions, adminRequest, scopeRequest, ToolRefusal } from "./access";
 import { startStaffBankBuild } from "./bankBuild";
 import { completeDraft, describeScope, emptyScope, planBuild, type Scope, type TestDraft } from "./modes";
 
@@ -123,13 +125,66 @@ export async function createDraftTest(ctx: Pick<ToolContext, "env" | "userId" | 
   });
   if (r.status !== 201) throw new ToolRefusal(String(r.json?.error ?? `The test could not be created (${r.status}).`));
   const testId = r.json!.test.id as string;
-  // Columns the create endpoint may not take yet (WP B owns proctoring on create); the test is still a draft.
-  await ctx.env.DB.batch([
-    ctx.env.DB.prepare("UPDATE tests SET proctoring_level = ?, surprise_rate = ? WHERE id = ? AND status = 'draft'")
-      .bind(d.proctoring_level, d.surprise_rate, testId),
-    ctx.env.DB.prepare("UPDATE agent_threads SET test_id = ? WHERE id = ?").bind(testId, ctx.threadId),
-  ]);
-  return { ok: true as const, test_id: testId, title: d.title, status: "draft", url: `/admin/tests/${testId}` };
+  // Proctoring level and surprise rate go through the create endpoint; scope chips through the scope API.
+  const scoped = await applyTestScope(ctx.env, p, testId, d.scope);
+  await ctx.env.DB.prepare("UPDATE agent_threads SET test_id = ? WHERE id = ?").bind(testId, ctx.threadId).run();
+  return {
+    ok: true as const, test_id: testId, title: d.title, status: "draft", url: `/admin/tests/${testId}`,
+    proctoring_level: r.json!.test.proctoring_level ?? d.proctoring_level, surprise_rate: r.json!.test.surprise_rate ?? d.surprise_rate,
+    scope: scoped,
+  };
+}
+
+/** "React 19" → { name: "React", version: "19" }; a name without a trailing version is returned as is. */
+export function splitVersion(raw: string): { name: string; version: string | null } {
+  const m = /^(.*?)\s+v?(\d+(?:\.[\w-]+)*)$/i.exec(raw.trim());
+  return m ? { name: m[1]!, version: m[2]! } : { name: raw.trim(), version: null };
+}
+
+/**
+ * Turn the collected scope into test scope chips (FR-43): exclusions become "leave out" chips, and technologies
+ * with a version pin that version. A test can only narrow its topics' scope, so names the topics do not include
+ * (or that the vocabulary does not know) stay in the description text only.
+ */
+export async function applyTestScope(env: Env, p: Principal, testId: string, s: Scope) {
+  const vocab = await loadVocabulary(env.DB);
+  const items: { term_id: string; mode: "include" | "exclude"; version?: string | null }[] = [];
+  const unknown: string[] = [];
+  for (const name of s.exclusions) {
+    const id = lookupTerm(vocab, name);
+    if (id) items.push({ term_id: id, mode: "exclude" });
+    else unknown.push(name);
+  }
+  const pins: (typeof items[number] & { raw: string })[] = [];
+  for (const raw of s.technologies) {
+    const { name, version } = splitVersion(raw);
+    const id = lookupTerm(vocab, name);
+    if (!id) unknown.push(raw);
+    else if (version && !items.some((i) => i.term_id === id) && !pins.some((i) => i.term_id === id)) pins.push({ term_id: id, mode: "include", version, raw });
+  }
+  if (!items.length && !pins.length) return { excluded: [], pinned: [], text_only: unknown };
+  const nameOf = (id: string) => vocab.terms.get(id)?.name ?? id;
+  // A pin the topics do not include would widen the scope (422 names it): drop that one and try again.
+  let r: { status: number; json: Record<string, any> | null } = { status: 200, json: null };
+  for (let tries = 0; tries <= pins.length; tries++) {
+    if (!items.length && !pins.length) break;
+    r = await scopeRequest(env, p, "PUT", `/tests/${testId}`, { items: [...items, ...pins.map(({ raw: _raw, ...i }) => i)] });
+    if (r.status !== 422) break;
+    const message = String(r.json?.error ?? "");
+    const widening = pins.findIndex((i) => message.includes(`"${nameOf(i.term_id)}"`));
+    if (widening < 0) break;
+    unknown.push(pins[widening]!.raw);
+    pins.splice(widening, 1);
+  }
+  if (r.status !== 200) {
+    console.warn("test scope chips not saved", r.status, r.json?.error);
+    return { excluded: [], pinned: [], text_only: [...s.exclusions, ...s.technologies] };
+  }
+  return {
+    excluded: items.map((i) => nameOf(i.term_id)),
+    pinned: pins.map((i) => `${nameOf(i.term_id)} ${i.version}`),
+    text_only: unknown,
+  };
 }
 
 /** Plan and start a question bank build (drafts only). */
@@ -147,7 +202,6 @@ export async function startBankBuild(ctx: Pick<ToolContext, "env" | "userId" | "
     ctx.env,
     { topicId: topic.id, subtopicIds: subtopics.map((s) => s.id), scope: raw.scope ?? emptyScope(), spread: { mode: spread, levels: raw.levels }, cells, total },
     { principal: p, threadId: ctx.threadId },
-    ctx.background,
   );
   return { ok: true as const, build_id: buildId, topic: topic.name, total, url: "/admin/bank" };
 }

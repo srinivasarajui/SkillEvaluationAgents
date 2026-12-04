@@ -5,6 +5,9 @@ import type { AppEnv, Env } from "../env";
 import { principal, requirePermission, requireUser } from "../auth/principal";
 import { fail, nowIso, parseJson, sha256Hex } from "../lib/util";
 import { json, query } from "../lib/validation";
+
+/** Events that do not show the person is at the test (they can happen while nobody is there). */
+const PASSIVE_EVENTS = new Set(["idle", "no_face", "camera_lost", "camera_off", "camera_unavailable", "monitor_unavailable", "face_checks_off"]);
 import {
   checkClientChange, CLIENT_EVENT_TYPES, consentOf, effectiveLevel, eventAllowance, loadProctorSession, recordEvents, refreshSummary,
   RETENTION_DAYS, snapshotUrl, storeSnapshot, summarize, touchLease, verifySnapshotSignature, type Consent, type EventRow,
@@ -173,6 +176,10 @@ export const proctoring = new Hono<AppEnv>()
     const allowed = await eventAllowance(c.env.DB, s.id, wanted.length);
     const events = wanted.slice(0, allowed);
     await recordEvents(c.env, s.id, events.map((e) => ({ ...e, detail: e.detail ?? {} })));
+    // Browser signals show the person is still at the test (walk-away rule); idle and camera notices do not.
+    if (events.some((e) => !PASSIVE_EVENTS.has(e.type))) {
+      await c.env.DB.prepare("UPDATE sessions SET last_activity_at = ? WHERE id = ? AND status = 'in_progress'").bind(nowIso(), s.id).run();
+    }
     if (input.lease_id) await touchLease(c.env, s, input.lease_id);
     await checkClientChange(c.env, s, c.req.raw);
     await refreshSummary(c.env, s);

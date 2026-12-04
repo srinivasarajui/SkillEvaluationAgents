@@ -23,7 +23,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { CalibrationLog, EndStateNotice, endKindLabel, ExposureInfo } from "@/features/sessions/lifecycle";
+import { EndStateNotice, endKindLabel } from "@/features/sessions/lifecycle";
+import { SessionDetails } from "@/features/sessions/session-details";
 import { IntegrityPanel, LegacySignals } from "@/features/proctoring/integrity-panel";
 import { api, errorMessage, requestJson, unwrap } from "@/lib/api";
 import { END_REASON_LABELS, FOCUS_LABELS, formatDateTime, formatPercent, TYPE_LABELS } from "@/lib/format";
@@ -139,9 +140,16 @@ function SessionPage() {
           </CardContent>
         </Card>
         <Evidence items={d.items} canReview={canReview && reEvaluable} sessionId={sessionId} />
-        <CalibrationLog calibration={d.calibration} items={d.items} />
-        <ExposureInfo exposure={d.exposure} session={s} items={d.items} />
-        {can(me, "proctoring.view") ? <IntegrityPanel sessionId={sessionId} /> : <LegacySignals events={d.events as { type: string; detail: string; occurred_at: string }[]} />}
+        <SessionDetails
+          detail={d}
+          integrity={
+            can(me, "proctoring.view") ? (
+              <IntegrityPanel sessionId={sessionId} />
+            ) : (d.events as unknown[]).length > 0 ? (
+              <LegacySignals events={d.events as { type: string; detail: string; occurred_at: string }[]} />
+            ) : null
+          }
+        />
       </div>
       <AlertDialog open={confirmRegrade} onOpenChange={setConfirmRegrade}>
         <AlertDialogContent>

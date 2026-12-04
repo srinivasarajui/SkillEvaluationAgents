@@ -552,6 +552,23 @@ async function sessionTopicScope(db: D1Database, test: TestRow, topicId: string)
   return s.topics[topicId] ?? resolveScope(await loadVocabulary(db), []);
 }
 
+/** What a session ran under, for the staff session page: the frozen (or live) test scope, per topic. */
+export async function sessionScopeSummary(db: D1Database, test: TestRow, topicNames: Map<string, string>) {
+  const ts = await sessionScope(db, test);
+  const label = (t: NamedTerm) => (t.version ? `${t.name} ${t.version}` : t.name);
+  return {
+    version: ts.version,
+    frozen: !!parseJson<TestScope | null>((test as ScopedTest).scope_snapshot_json, null)?.topics,
+    topics: Object.entries(ts.topics).map(([topicId, e]) => ({
+      topic: topicNames.get(topicId) ?? topicId,
+      open: e.open,
+      includes: e.includes.map(label),
+      excludes: e.excludes.map(label),
+      not_named: e.not_named.map(label),
+    })),
+  };
+}
+
 // ---- Prompt rendering -----------------------------------------------------------------------------
 const list = (ts: NamedTerm[], max = 40) => {
   const names = ts.map((t) => (t.version ? `${t.name} ${t.version}` : t.name));
@@ -863,6 +880,61 @@ export async function reportScope(env: Env, test: TestRow) {
     findViolations: (texts: string[]) =>
       [...new Set(codeCheck(vocab, scope, texts.map((text, i) => ({ where: `report[${i}]`, text }))).violations.map((v) => v.term))],
   };
+}
+
+// ---- Bank builds -----------------------------------------------------------------------------------
+export interface BankPlace {
+  testId: string | null;
+  topicId: string;
+  subtopicId: string | null;
+  /** Extra names to leave out for this build only (e.g. "exclude: Redux" from the Question Author). */
+  exclude?: string[];
+}
+
+/**
+ * Narrow a scope by extra exclusions given as names (unknown names are ignored). Exclusions always win, so the
+ * terms and their built-ins leave the allowed set and join the excluded one.
+ */
+export function excludeNames(vocab: Vocabulary, scope: EffectiveScope, names: string[]): EffectiveScope {
+  const ids = [...new Set(names.map((n) => lookupTerm(vocab, n)).filter((x): x is string => !!x))];
+  if (!ids.length) return scope;
+  const out = new Set(scope.excluded);
+  for (const id of ids) {
+    out.add(id);
+    for (const b of builtinsOf(vocab, id)) out.add(b);
+  }
+  const keep = (t: NamedTerm) => !out.has(t.id);
+  return {
+    ...scope,
+    includes: scope.includes.filter(keep),
+    builtins: scope.builtins.filter(keep),
+    implied: scope.implied.filter(keep),
+    not_named: scope.not_named.filter(keep),
+    excludes: [...scope.excludes, ...ids.filter((id) => !scope.excludes.some((t) => t.id === id)).map((id) => named(vocab, id))],
+    allowed: scope.allowed.filter((id) => !out.has(id)),
+    excluded: [...out].sort(),
+  };
+}
+
+/**
+ * Scope for one cell of a bank build (FR-46): the test's effective scope for the topic when the build is for a
+ * test, otherwise the topic's (or sub-topic's) own scope. `version` is the topic key stored on the question.
+ */
+export async function bankItemScope(env: Env, place: BankPlace) {
+  const vocab = await loadVocabulary(env.DB);
+  let scope: EffectiveScope | undefined;
+  if (place.testId) scope = (await testScope(env.DB, vocab, place.testId)).topics[place.topicId];
+  scope ??= await topicScope(env.DB, vocab, place.topicId, place.subtopicId ? [place.subtopicId] : null);
+  if (place.exclude?.length) scope = excludeNames(vocab, scope, place.exclude);
+  const version = await scopeVersionOf(env.DB, place.topicId, place.subtopicId);
+  return { vocab, scope, version, block: renderScope(scope) };
+}
+
+/** The full check for one bank draft (code check, then the Scope Judge; a judge failure leaves it pending). */
+export async function checkBankDraft(env: Env, place: BankPlace, body: QuestionBody) {
+  const { vocab, scope, version } = await bankItemScope(env, place);
+  const checked = await scopeCheck(env, vocab, scope, { fields: questionFields(body), text: questionText(body) }, { judge: "always" });
+  return { checked, version };
 }
 
 // ---- Generation with the scope gate ---------------------------------------------------------------
