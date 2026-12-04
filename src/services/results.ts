@@ -4,7 +4,8 @@ import { estimateAbility, levelFor, seToScore, thetaToScore } from "../engine/ab
 import { observationsFor } from "../engine/select";
 import type { ItemRow, SessionRow, TestRow } from "../lib/types";
 import { nowIso, parseJson } from "../lib/util";
-import { listItems, loadCtx, type SessionCtx } from "./session";
+import { reportScope } from "./scope";
+import { isScored, listItems, loadCtx, type SessionCtx } from "./session";
 
 export interface TopicResult {
   topic_id: string;
@@ -20,6 +21,8 @@ export interface TopicResult {
 export interface Results {
   overall: number | null;
   topics: TopicResult[];
+  /** True for a test ended early with "End test": no overall score, topic scores, level or report score exist. */
+  unscored?: boolean;
 }
 
 /** Topic scores 0–10 from the ability estimate, overall = weighted mean (FR-26..28). */
@@ -55,6 +58,13 @@ export async function storeResults(db: D1Database, sessionId: string, r: Results
 export async function recomputeAndStore(db: D1Database, sessionId: string): Promise<Results> {
   const session = await db.prepare("SELECT * FROM sessions WHERE id = ?").bind(sessionId).first<SessionRow>();
   if (!session) throw new Error(`Session ${sessionId} not found`);
+  if (!isScored(session)) {
+    // Ending early gives no score at all (DECISIONS); the answers stay for staff.
+    const none: Results = { overall: null, topics: [], unscored: true };
+    await storeResults(db, sessionId, none);
+    await db.prepare("DELETE FROM reports WHERE session_id = ?").bind(sessionId).run();
+    return none;
+  }
   const ctx = await loadCtx(db, session);
   const r = computeResults(ctx, await listItems(db, sessionId));
   await storeResults(db, sessionId, r);
@@ -73,6 +83,7 @@ export function buildCoverage(ctx: SessionCtx, items: ItemRow[]) {
     questions_asked: answered.filter((i) => !i.parent_item_id).length,
     followups_asked: answered.filter((i) => i.parent_item_id).length,
     end_reason: ctx.session.end_reason,
+    end_kind: ctx.session.end_kind,
     time_used_minutes:
       ctx.session.started_at && ctx.session.ended_at
         ? Math.round(((Date.parse(ctx.session.ended_at) - Date.parse(ctx.session.started_at)) / 60000) * 10) / 10
@@ -123,6 +134,7 @@ export async function generateAndStoreReport(env: Env, sessionId: string): Promi
           followup: i.parent_item_id !== null,
         })),
     })),
+    scope: await reportScope(env, ctx.test),
   });
 
   await env.DB.prepare(
@@ -162,5 +174,21 @@ export async function loadReport(db: D1Database, session: SessionRow, test: Test
           generated_at: report.generated_at,
         }
       : null,
+  };
+}
+
+/** The test taker's own view of their results, as the test's report_visibility allows (FR-33). */
+export async function takerReport(db: D1Database, session: SessionRow, test: TestRow) {
+  const r = await loadReport(db, session, test);
+  const full = test.report_visibility === "candidate_full";
+  return {
+    overall_score: r.overall_score,
+    overall_level: r.overall_level,
+    topic_scores: r.topic_scores,
+    report: r.report && {
+      coverage: r.report.coverage,
+      summary: r.report.summary,
+      ...(full ? { topics: r.report.topics, learning_plan: r.report.learning_plan } : {}),
+    },
   };
 }

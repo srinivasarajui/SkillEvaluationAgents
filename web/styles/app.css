@@ -1,0 +1,120 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "./theme.css";
+
+@source "../";
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+  body {
+    @apply min-h-dvh bg-background;
+  }
+  /* Browser surfaces carry the world too: turmeric selection, indigo caret and controls, quiet scrollbars. */
+  ::selection {
+    background-color: color-mix(in oklch, var(--turmeric) 55%, transparent);
+    color: var(--foreground);
+  }
+  html {
+    accent-color: var(--chart-1);
+    caret-color: var(--ring);
+    scrollbar-color: var(--input) transparent;
+  }
+  a {
+    text-underline-offset: 0.2em;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-ring;
+  }
+  /* Headings focused by the app after navigation are not controls: no focus ring on them. */
+  h1[tabindex="-1"]:focus,
+  h2[tabindex="-1"]:focus {
+    outline: none;
+  }
+  /* Keep focused elements clear of the sticky headers (WCAG 2.4.11). */
+  html {
+    scroll-padding-top: 5rem;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/* Question and report text written in the minimal Markdown subset (see components/markdown.tsx). */
+@layer components {
+  .prose-text p + p {
+    @apply mt-3;
+  }
+  /* Long tokens (URLs, identifiers, inline code) wrap instead of widening the page on phones. */
+  .prose-text {
+    overflow-wrap: anywhere;
+  }
+  .prose-text pre {
+    @apply my-3 max-w-full overflow-x-auto rounded-md bg-muted p-3 font-mono text-sm;
+    overflow-wrap: normal;
+  }
+  .prose-text code {
+    @apply rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.9em];
+  }
+  .prose-text pre code {
+    @apply bg-transparent p-0;
+  }
+}
+
+/* The signature move: on submit, a stroke draws from the answered dot to the next (about 200ms). */
+@layer components {
+  .muggu-draw {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    animation: muggu-draw 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+  @keyframes muggu-draw {
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+  /* The next question settles in after the stroke. */
+  .settle-in {
+    animation: settle-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  @keyframes settle-in {
+    from {
+      opacity: 0.4;
+      transform: translateY(4px);
+    }
+  }
+}
+
+/* The take page's indigo band: brand and time on top, the muggu strip below. On phones the proctoring note
+   moves beside the strip so the product name and the time never get squeezed. */
+@layer components {
+  .take-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "brand timer"
+      "strip aside";
+    column-gap: 0.75rem;
+    row-gap: 0.5rem;
+    align-items: center;
+  }
+  @media (min-width: 40rem) {
+    .take-head {
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      grid-template-areas:
+        "brand aside timer"
+        "strip strip progress";
+    }
+  }
+}

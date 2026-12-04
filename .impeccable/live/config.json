@@ -1,5 +1,5 @@
 {
-  "files": ["public/**/*.html"],
+  "files": ["web/**/*.tsx", "index.html"],
   "insertBefore": "</body>",
   "commentSyntax": "html",
   "cspChecked": true
