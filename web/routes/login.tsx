@@ -6,6 +6,7 @@ import { z } from "zod";
 import { Field } from "@/components/field";
 import { usePageTitle } from "@/components/page";
 import { PublicLayout } from "@/components/public-layout";
+import { LoginIllustration } from "@/features/login-illustration";
 import { SsoButtons } from "@/components/sso-buttons";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -50,8 +51,9 @@ function LoginPage() {
   });
   const { errors } = form.formState;
   return (
-    <PublicLayout>
-      <Card className="mt-6 sm:mt-12">
+    <PublicLayout className="max-w-md lg:max-w-5xl">
+      <div className="mt-6 grid items-center gap-8 sm:mt-12 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-12">
+      <Card>
         <CardHeader>
           <CardTitle as="h1" className="text-2xl">
             Sign in
@@ -93,6 +95,8 @@ function LoginPage() {
           </p>
         </CardContent>
       </Card>
+      <LoginIllustration className="mx-auto w-full max-w-sm lg:max-w-xl [&>svg]:h-auto [&>svg]:w-full" />
+      </div>
     </PublicLayout>
   );
 }
