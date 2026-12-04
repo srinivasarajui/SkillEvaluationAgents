@@ -187,6 +187,19 @@ export async function eventAllowance(db: D1Database, sessionId: string, wanted: 
   return Math.max(0, Math.min(wanted, MAX_EVENTS_PER_SESSION - total, MAX_EVENTS_PER_MINUTE - recent));
 }
 
+/** Server-recorded signals (another device, a new address or browser): at most this many of each type per session. */
+export const MAX_SERVER_EVENTS_PER_TYPE = 5;
+
+/**
+ * Whether one more server-recorded event of `type` may be stored. These come from requests anyone holding the
+ * take link can repeat, so they share the browser ingest limits and have a small cap of their own.
+ */
+async function serverEventAllowed(db: D1Database, sessionId: string, type: string) {
+  const r = await db.prepare("SELECT COUNT(*) AS n FROM proctor_events WHERE session_id = ? AND type = ?").bind(sessionId, type).first<{ n: number }>();
+  if ((r?.n ?? 0) >= MAX_SERVER_EVENTS_PER_TYPE) return false;
+  return (await eventAllowance(db, sessionId, 1)) > 0;
+}
+
 async function hasEvent(db: D1Database, sessionId: string, type: string, key: string, value: string) {
   return !!(await db.prepare(
     `SELECT 1 FROM proctor_events WHERE session_id = ? AND type = ? AND json_extract(detail_json, '$.' || ?) = ? LIMIT 1`,
@@ -200,10 +213,12 @@ async function hasEvent(db: D1Database, sessionId: string, type: string, key: st
 export async function checkClientChange(env: Env, s: ProctorSessionRow, req: Request) {
   const { ip, ua } = clientFacts(req);
   const out: IncomingEvent[] = [];
-  if (s.client_ip && ip && ip !== s.client_ip && !(await hasEvent(env.DB, s.id, "ip_change", "ip", ip))) {
+  if (s.client_ip && ip && ip !== s.client_ip && !(await hasEvent(env.DB, s.id, "ip_change", "ip", ip))
+    && (await serverEventAllowed(env.DB, s.id, "ip_change"))) {
     out.push({ type: "ip_change", detail: { ip } });
   }
-  if (s.client_user_agent && ua && uaChanged(s.client_user_agent, ua) && !(await hasEvent(env.DB, s.id, "ua_change", "ua", ua))) {
+  if (s.client_user_agent && ua && uaChanged(s.client_user_agent, ua) && !(await hasEvent(env.DB, s.id, "ua_change", "ua", ua))
+    && (await serverEventAllowed(env.DB, s.id, "ua_change"))) {
     out.push({ type: "ua_change", detail: { ua, from: describeUa(s.client_user_agent).label, to: describeUa(ua).label } });
   }
   await recordEvents(env, s.id, out);
@@ -214,7 +229,7 @@ export async function checkClientChange(env: Env, s: ProctorSessionRow, req: Req
  * One live browser per session. The holder renews its lease with each heartbeat; a different lease id while the
  * lease is live is a second browser or device, recorded once per lease id. Nobody is blocked.
  */
-export async function touchLease(env: Env, s: ProctorSessionRow, leaseId: string): Promise<{ conflict: boolean }> {
+export async function touchLease(env: Env, s: ProctorSessionRow, leaseId: string): Promise<{ conflict: boolean; recorded: boolean }> {
   const now = nowIso();
   const free = !s.client_lease_id || s.client_lease_id === leaseId || !s.client_lease_expires_at || s.client_lease_expires_at < now;
   if (free) {
@@ -224,13 +239,14 @@ export async function touchLease(env: Env, s: ProctorSessionRow, leaseId: string
     ).bind(leaseId, addMs(now, LEASE_TTL_MS), s.id, leaseId, now).run();
     if (res.meta.changes) {
       s.client_lease_id = leaseId;
-      return { conflict: false };
+      return { conflict: false, recorded: false };
     }
   }
-  if (!(await hasEvent(env.DB, s.id, "second_device", "lease", leaseId))) {
+  if (!(await hasEvent(env.DB, s.id, "second_device", "lease", leaseId)) && (await serverEventAllowed(env.DB, s.id, "second_device"))) {
     await recordEvents(env, s.id, [{ type: "second_device", detail: { lease: leaseId } }]);
+    return { conflict: true, recorded: true };
   }
-  return { conflict: true };
+  return { conflict: true, recorded: false };
 }
 
 /** Recompute the advisory summary after new events; keeps the review status and note. */
@@ -418,5 +434,10 @@ export async function purgeProctoringData(env: Env, now = new Date()) {
     if (results.length < 500) break;
   }
   const ev = await env.DB.prepare("DELETE FROM proctor_events WHERE occurred_at < ?").bind(cutoff).run();
-  return { snapshots, events: ev.meta.changes ?? 0 };
+  // The network address and browser string are proctoring data too: clear them once the session is past retention.
+  const cl = await env.DB.prepare(
+    `UPDATE sessions SET client_ip = NULL, client_user_agent = NULL
+     WHERE (client_ip IS NOT NULL OR client_user_agent IS NOT NULL) AND COALESCE(ended_at, deadline_at, started_at, created_at) < ?`,
+  ).bind(cutoff).run();
+  return { snapshots, events: ev.meta.changes ?? 0, clients: cl.meta.changes ?? 0 };
 }

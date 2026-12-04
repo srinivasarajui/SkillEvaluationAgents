@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ProctoringGate } from "./intro";
+import { stopCamera } from "./camera";
+import { ProctoringGate, proctoringInfoQuery } from "./intro";
 
 const TOKEN = "tok_0123456789abcdefghijkl";
 
@@ -20,8 +21,7 @@ function mockApi(level: "off" | "browser" | "camera") {
   return calls;
 }
 
-function renderGate(onStart = vi.fn()) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderGate(onStart = vi.fn(), client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   render(
     <QueryClientProvider client={client}>
       <ProctoringGate token={TOKEN} starting={false} onStart={onStart} />
@@ -76,5 +76,40 @@ describe("ProctoringGate", () => {
     fireEvent.click(startButton());
     await waitFor(() => expect(onStart).toHaveBeenCalled());
     expect(calls.find((c) => c.url.endsWith("/consent"))?.body).toEqual({ agreed: true, camera: "refused", camera_error: "denied", face_checks_off: false });
+  });
+
+  it("Camera: a failed check is announced in the live region and focus moves to Try again", async () => {
+    mockApi("camera");
+    vi.stubGlobal("navigator", { ...navigator, mediaDevices: { getUserMedia: vi.fn(async () => Promise.reject(Object.assign(new Error("no"), { name: "NotFoundError" }))) } });
+    renderGate();
+    const check = await screen.findByRole("button", { name: /Check my camera/ });
+    check.focus();
+    fireEvent.click(check);
+    const retry = await screen.findByRole("button", { name: /Try again/ });
+    await waitFor(() => expect(document.activeElement).toBe(retry));
+    const live = document.querySelector("[aria-live=polite]")!;
+    expect(live.textContent).toMatch(/camera/i);
+    expect(live.querySelector("[data-slot=alert]")).not.toBeNull();
+  });
+
+  it("Camera: a working check moves focus to the result, and Start puts the saved consent in the test page's cache", async () => {
+    mockApi("camera");
+    const track = { readyState: "live", stop: vi.fn() };
+    const stream = { getVideoTracks: () => [track], getTracks: () => [track] };
+    vi.stubGlobal("navigator", { ...navigator, mediaDevices: { getUserMedia: vi.fn(async () => stream) } });
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(() => Promise.resolve());
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onStart = renderGate(vi.fn(), client);
+    fireEvent.click(await screen.findByRole("button", { name: /Check my camera/ }));
+    const ok = await screen.findByText("Your camera is working.");
+    await waitFor(() => expect(document.activeElement).toBe(ok.closest("[aria-live=polite]")));
+    fireEvent.click(screen.getByRole("checkbox", { name: /I agree/ }));
+    fireEvent.click(startButton());
+    await waitFor(() => expect(onStart).toHaveBeenCalled());
+    const cached = client.getQueryData(proctoringInfoQuery(TOKEN).queryKey) as { consent: { camera: string } | null };
+    expect(cached.consent?.camera).toBe("granted");
+    expect(track.stop).not.toHaveBeenCalled(); // the test page takes over the same stream
+    play.mockRestore();
+    stopCamera();
   });
 });

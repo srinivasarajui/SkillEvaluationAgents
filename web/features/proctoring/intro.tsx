@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, VideoOff } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { COMPANY_NAME } from "@/components/brand";
@@ -65,6 +65,16 @@ export function ProctoringNotice({ level, retentionDays }: { level: ProctoringLe
 type CameraState = { kind: "idle" } | { kind: "starting" } | { kind: "on"; hint: string | null } | { kind: "error"; error: CameraErrorKind };
 
 function CameraCheck({ state, onCheck, videoRef }: { state: CameraState; onCheck: () => void; videoRef: React.RefObject<HTMLVideoElement | null> }) {
+  const resultRef = useRef<HTMLDivElement | null>(null);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const prev = useRef(state.kind);
+  // When a check the person started finishes, keep their place: the result on success, Try again on failure.
+  useEffect(() => {
+    if (prev.current === "starting" && state.kind === "on") resultRef.current?.focus();
+    if (prev.current === "starting" && state.kind === "error") buttonRef.current?.focus();
+    prev.current = state.kind;
+  }, [state.kind]);
+  const busy = state.kind === "starting";
   return (
     <div className="grid gap-3">
       <div className="flex flex-wrap items-start gap-4">
@@ -75,7 +85,7 @@ function CameraCheck({ state, onCheck, videoRef }: { state: CameraState; onCheck
           aria-label="Your camera preview"
           className={state.kind === "on" ? "h-36 w-48 rounded-md border bg-muted object-cover" : "hidden"}
         />
-        <div className="grid min-w-0 flex-1 gap-2" aria-live="polite">
+        <div ref={resultRef} tabIndex={-1} className="grid min-w-0 flex-1 gap-2 outline-none" role="status" aria-live="polite">
           {state.kind === "idle" && <p className="text-muted-foreground">Check that your camera works and can see your face.</p>}
           {state.kind === "starting" && <p>Starting the camera…</p>}
           {state.kind === "on" && (
@@ -84,17 +94,24 @@ function CameraCheck({ state, onCheck, videoRef }: { state: CameraState; onCheck
               <p className="text-muted-foreground">{state.hint ?? "The light looks fine. Keep your face in view during the test."}</p>
             </>
           )}
+          {state.kind === "error" && (
+            <Alert variant="warning" role="none">
+              <AlertTitle>{CAMERA_ERROR_HELP[state.error].title}</AlertTitle>
+              <AlertDescription>{CAMERA_ERROR_HELP[state.error].help}</AlertDescription>
+            </Alert>
+          )}
         </div>
       </div>
-      {state.kind === "error" && (
-        <Alert variant="warning">
-          <AlertTitle>{CAMERA_ERROR_HELP[state.error].title}</AlertTitle>
-          <AlertDescription>{CAMERA_ERROR_HELP[state.error].help}</AlertDescription>
-        </Alert>
-      )}
       {state.kind !== "on" && (
         <div>
-          <Button type="button" variant="outline" onClick={onCheck} disabled={state.kind === "starting"}>
+          <Button
+            ref={buttonRef}
+            type="button"
+            variant="outline"
+            onClick={() => !busy && onCheck()}
+            aria-disabled={busy || undefined}
+            className={busy ? "opacity-50" : undefined}
+          >
             <Camera aria-hidden /> {state.kind === "error" ? "Try again" : "Check my camera"}
           </Button>
         </div>
@@ -109,6 +126,7 @@ function CameraCheck({ state, onCheck, videoRef }: { state: CameraState; onCheck
  */
 export function ProctoringGate({ token, starting, onStart }: { token: string; starting: boolean; onStart: () => void }) {
   const info = useQuery(proctoringInfoQuery(token));
+  const queryClient = useQueryClient();
   const [agreed, setAgreed] = useState(false);
   const [noCamera, setNoCamera] = useState(false);
   const [faceChecksOff, setFaceChecksOff] = useState(false);
@@ -156,12 +174,15 @@ export function ProctoringGate({ token, starting, onStart }: { token: string; st
       const camera = level !== "camera" ? "not_needed" : noCamera ? "refused" : camOk ? "granted" : "unavailable";
       if (camera !== "granted") stopCamera();
       try {
-        await consent.mutateAsync({
+        const saved = await consent.mutateAsync({
           agreed,
           camera,
           ...(cam.kind === "error" ? { camera_error: cam.error } : {}),
           face_checks_off: camera === "granted" && faceChecksOff,
         });
+        // The test page reads consent from this cache: update it now so the camera runner takes over the
+        // checked stream (and shows "Turn off camera") instead of waiting for a stale copy to expire.
+        queryClient.setQueryData(proctoringInfoQuery(token).queryKey, (d: typeof info.data) => d && { ...d, consent: saved.consent });
       } catch {
         return;
       }

@@ -28,6 +28,8 @@ export function ChatPanel({ mode }: { mode: StaffMode }) {
     logEnd.current?.scrollIntoView?.({ block: "end" });
   }, [messages, status]);
 
+  // Buttons that disappear once used (examples, Approve, Start over) hand focus to the composer, so keyboard
+  // users keep their place instead of landing on the page body.
   const send = (text: string) => {
     const t = text.trim();
     if (!t || busy || waiting) return;
@@ -40,7 +42,15 @@ export function ChatPanel({ mode }: { mode: StaffMode }) {
       <div className="flex items-start justify-between gap-3">
         <p className="max-w-prose text-sm text-muted-foreground">{info.intro}</p>
         {messages.length > 0 && (
-          <Button variant="ghost" size="sm" onClick={() => clearHistory()} disabled={busy}>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              clearHistory();
+              composer.current?.focus();
+            }}
+            disabled={busy}
+          >
             <RotateCcw aria-hidden /> Start over
           </Button>
         )}
@@ -52,7 +62,15 @@ export function ChatPanel({ mode }: { mode: StaffMode }) {
             <p className="text-sm text-muted-foreground">Start with a sentence about what you need. For example:</p>
             <div className="flex flex-wrap justify-center gap-2">
               {info.examples.map((e) => (
-                <Button key={e} variant="outline" size="sm" onClick={() => send(e)}>
+                <Button
+                  key={e}
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    send(e);
+                    composer.current?.focus();
+                  }}
+                >
                   {e}
                 </Button>
               ))}
@@ -77,7 +95,10 @@ export function ChatPanel({ mode }: { mode: StaffMode }) {
                     key={p.toolCallId}
                     view={view}
                     busy={busy}
-                    onApprove={() => view.kind === "pending" && addToolApprovalResponse({ id: view.approvalId, approved: true })}
+                    onApprove={() => {
+                      if (view.kind === "pending") addToolApprovalResponse({ id: view.approvalId, approved: true });
+                      composer.current?.focus();
+                    }}
                     onChange={() => {
                       if (view.kind === "pending") addToolApprovalResponse({ id: view.approvalId, approved: false });
                       composer.current?.focus();

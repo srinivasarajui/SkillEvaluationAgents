@@ -133,8 +133,8 @@ export type ServedTier = "T1" | "T2" | "T3" | "T4" | "live";
 export interface Served {
   question: QuestionRow;
   tier: ServedTier;
-  /** Set when the pick had to leave the target: "type" (another allowed type) or "difficulty" (outside the envelope). */
-  widened: "type" | "difficulty" | null;
+  /** Set when the pick had to leave the target type: "type" (another allowed type). */
+  widened: "type" | null;
 }
 
 interface Candidate extends QuestionRow {
@@ -162,7 +162,13 @@ function scopeFilterFor(env: Env, ctx: SessionCtx, topicId: string) {
   return f;
 }
 
-async function candidates(env: Env, ctx: SessionCtx, topicId: string, type: QuestionType, difficulties: number[], exclude: Set<string>) {
+/** How many candidates are ranked in code; the SQL ordering mirrors rankCandidates so the best are inside it. */
+const CANDIDATE_LIMIT = 300;
+
+async function candidates(
+  env: Env, ctx: SessionCtx, topicId: string, type: QuestionType, difficulties: number[], exclude: Set<string>,
+  target: { difficulty: number; subtopicId: string | null }, softCap: number,
+) {
   if (!difficulties.length) return [];
   const db = env.DB;
   const s = ctx.session;
@@ -187,13 +193,22 @@ async function candidates(env: Env, ctx: SessionCtx, topicId: string, type: Ques
   where.push(scoped.sql);
   binds.push(...scoped.binds);
   const since = windowStart(ctx.test);
+  const cap = Math.max(1, softCap);
+  // Order by rankCandidates' tier, then its cost without the jitter, before the limit: a large bank must not
+  // hide its least-exposed questions behind the first ids (architecture §5.3).
   const { results } = await db.prepare(
-    `SELECT q.*,
-       (SELECT COUNT(*) FROM exposures e WHERE e.question_id = q.id AND e.exposed_at >= ? AND e.cohort_id = ?) AS e_cohort,
-       (SELECT COUNT(*) FROM exposures e WHERE e.question_id = q.id AND e.exposed_at >= ? AND e.team_id = ?) AS e_team,
-       (SELECT COUNT(*) FROM exposures e WHERE e.question_id = q.id AND e.exposed_at >= ?) AS e_all
-     FROM questions q WHERE ${where.join(" AND ")} ORDER BY q.id LIMIT 300`,
-  ).bind(since, s.cohort_id, since, s.team_id, since, ...binds).all<Candidate>();
+    `SELECT * FROM (
+       SELECT q.*,
+         (SELECT COUNT(*) FROM exposures e WHERE e.question_id = q.id AND e.exposed_at >= ? AND e.cohort_id = ?) AS e_cohort,
+         (SELECT COUNT(*) FROM exposures e WHERE e.question_id = q.id AND e.exposed_at >= ? AND e.team_id = ?) AS e_team,
+         (SELECT COUNT(*) FROM exposures e WHERE e.question_id = q.id AND e.exposed_at >= ?) AS e_all
+       FROM questions q WHERE ${where.join(" AND ")}
+     ) ORDER BY (e_cohort >= ? OR e_team >= ?), (difficulty != ?),
+       0.5 * (COALESCE(subtopic_id, '') != COALESCE(?, '')) + MIN(e_cohort, ?) * 1.0 / ? + MIN(e_team, ?) * 1.0 / ?
+         + 0.2 * MIN(e_all / 40.0, 1.0),
+       id
+     LIMIT ${CANDIDATE_LIMIT}`,
+  ).bind(since, s.cohort_id, since, s.team_id, since, ...binds, cap, cap, target.difficulty, target.subtopicId, cap, cap, cap, cap).all<Candidate>();
   return results;
 }
 
@@ -220,16 +235,18 @@ export function rankCandidates<C extends { id: string; difficulty: number; subto
 }
 
 async function pickTiered(env: Env, ctx: SessionCtx, target: Target, type: QuestionType, difficulties: number[], exclude: Set<string>, seq: number) {
-  const list = await candidates(env, ctx, target.topicId, type, difficulties, exclude);
+  const want = { difficulty: target.difficulty, subtopicId: target.subtopicId };
+  const softCap = ctx.test.exposure_soft_cap ?? 3;
+  const list = await candidates(env, ctx, target.topicId, type, difficulties, exclude, want, softCap);
   const seed = ctx.session.seed ?? ctx.session.id;
-  return rankCandidates(list, { difficulty: target.difficulty, subtopicId: target.subtopicId }, ctx.test.exposure_soft_cap ?? 3,
+  return rankCandidates(list, want, softCap,
     (id) => draw(seed, `exposure:${id}`, seq));
 }
 
 /**
  * The served question for a final target. The test never stalls (FR-57): the target type's tiers T1–T4
- * inside the envelope, then the other allowed types, then (hybrid, ai_only) a freshly written question,
- * then (bank) the nearest other difficulty. null means the topic is exhausted.
+ * inside the envelope, then the other allowed types, then (hybrid, ai_only) a freshly written question.
+ * Nothing outside the envelope is served (REQUIREMENTS §5.4). null means the topic is exhausted.
  */
 async function serveTarget(
   env: Env, ctx: SessionCtx, target: Target, envelope: number[], exclude: Set<string>, seq: number, strict = false,
@@ -261,14 +278,8 @@ async function serveTarget(
       console.error("live generation failed", e);
     }
   }
-  if (mode === "ai_only") return null;
-  const rest = [1, 2, 3, 4, 5].filter((d) => !envelope.includes(d)).sort((a, b) => Math.abs(a - target.difficulty) - Math.abs(b - target.difficulty));
-  for (const d of rest) {
-    for (const type of [target.type, ...types]) {
-      const far = await pickTiered(env, ctx, { ...target, difficulty: d }, type, [d], exclude, seq);
-      if (far) return { question: far.pick, tier: far.tier === "T1" || far.tier === "T2" ? "T2" : "T4", widened: "difficulty" };
-    }
-  }
+  // No wider search (REQUIREMENTS §5.4): every served item stays inside the guardrail envelope, so the topic is
+  // exhausted here.
   return null;
 }
 
@@ -401,7 +412,6 @@ async function logDecision(db: D1Database, sessionId: string, item: ItemRow, pla
   const reason = [
     first ? "Random first question." : plan.fallbackReason === "guardrail:G7" ? "Engine recommendation: nothing to serve for the Calibrator's choice." : o?.decision.reason ?? "",
     served.widened === "type" ? `No unseen ${t.type} question at this level; served ${served.question.type}.` : "",
-    served.widened === "difficulty" ? `No unseen question within one level of L${t.difficulty}; served L${served.question.difficulty}.` : "",
     served.tier === "live" ? "Written for this session." : "",
   ].filter(Boolean).join(" ");
   try {

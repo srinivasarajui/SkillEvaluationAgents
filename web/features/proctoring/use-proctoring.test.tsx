@@ -147,7 +147,7 @@ describe("useProctoring", () => {
 describe("ProctoringIndicator", () => {
   const base = {
     enabled: true,
-    fullscreen: { supported: true, active: false, request: vi.fn() },
+    fullscreen: { supported: true, active: false, request: vi.fn(), exit: vi.fn() },
     camera: { on: false, available: false, withdrawn: false, turnOff: vi.fn(), turnOn: vi.fn() },
     faceChecks: "off" as const,
     announcement: "",
@@ -169,6 +169,25 @@ describe("ProctoringIndicator", () => {
     expect(view.getByText("Camera on")).toBeTruthy();
     fireEvent.click(view.getByRole("button", { name: /turn off camera/i }));
     expect(p.camera.turnOff).toHaveBeenCalled();
+  });
+
+  it("keeps the same buttons mounted when they are used, so keyboard focus stays on them", () => {
+    const on = { ...base, camera: { ...base.camera, on: true, available: true } };
+    const view = render(<ProctoringIndicator level="camera" p={on} />);
+    const cam = view.getByRole("button", { name: /turn off camera/i });
+    const fs = view.getByRole("button", { name: /full screen/i });
+    cam.focus();
+    view.rerender(<ProctoringIndicator level="camera" p={{ ...on, camera: { ...on.camera, on: false, withdrawn: true } }} />);
+    expect(view.getByRole("button", { name: /turn on camera/i })).toBe(cam);
+    expect(document.activeElement).toBe(cam);
+    view.rerender(<ProctoringIndicator level="camera" p={{ ...on, camera: { ...on.camera, on: false, withdrawn: false } }} />);
+    expect(view.getByRole("button", { name: /turn off camera/i })).toBe(cam);
+    fs.focus();
+    view.rerender(<ProctoringIndicator level="camera" p={{ ...on, fullscreen: { ...on.fullscreen, active: true } }} />);
+    expect(document.activeElement).toBe(fs);
+    expect(fs.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(fs);
+    expect(on.fullscreen.exit).toHaveBeenCalled();
   });
 
   it("renders nothing when proctoring is off", () => {

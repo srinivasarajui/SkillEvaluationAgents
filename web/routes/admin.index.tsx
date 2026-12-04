@@ -150,7 +150,7 @@ function WeekSpark({ weekly }: { weekly: number[] }) {
     <svg role="img" aria-label={label} viewBox={`0 0 ${w} ${h}`} width={w} height={h} className="mb-1 overflow-visible">
       <polyline points={pts.map((p) => `${p.x},${p.y}`).join(" ")} fill="none" stroke="var(--chart-1)" strokeWidth={1.4} strokeLinejoin="round" strokeLinecap="round" />
       {pts.map((p, i) => (
-        <circle key={i} cx={p.x} cy={p.y} r={i === pts.length - 1 ? 2.6 : 1.4} fill={i === pts.length - 1 ? "var(--turmeric)" : "var(--chart-1)"} />
+        <circle key={i} cx={p.x} cy={p.y} r={i === pts.length - 1 ? 2.6 : 1.4} fill={i === pts.length - 1 ? "var(--muggu-current)" : "var(--chart-1)"} />
       ))}
       {onset >= 0 && <line x1={pts[onset]!.x} x2={pts[onset]!.x} y1={2} y2={h - 1} stroke="var(--muggu-dot)" strokeDasharray="2 2" />}
     </svg>
@@ -178,7 +178,7 @@ function SessionLink({ id, canOpen, children }: { id: string; canOpen: boolean; 
 
 function NeedsReview({ d, canOpen }: { d: Dashboard; canOpen: boolean }) {
   return (
-    <section aria-labelledby="review-heading" className="grid gap-3">
+    <section aria-labelledby="review-heading" className="grid gap-3 [&>*]:min-w-0">
       <div>
         <h2 id="review-heading" className="text-lg font-semibold">
           Needs review
@@ -236,7 +236,7 @@ function NeedsReview({ d, canOpen }: { d: Dashboard; canOpen: boolean }) {
 function LiveSessions({ d, canOpen }: { d: Dashboard; canOpen: boolean }) {
   const now = Date.now();
   return (
-    <section aria-labelledby="live-heading" className="grid gap-3">
+    <section aria-labelledby="live-heading" className="grid gap-3 [&>*]:min-w-0">
       <div>
         <h2 id="live-heading" className="text-lg font-semibold">
           Live sessions
@@ -305,7 +305,7 @@ function Activity({ d, canOpen }: { d: Dashboard; canOpen: boolean }) {
         {d.activity.length === 0 ? (
           <p className="text-sm text-muted-foreground">No sessions yet. Invite someone to a published test to get started.</p>
         ) : (
-          <ul className="grid gap-3">
+          <ul className="grid gap-3 [&>*]:min-w-0">
             {d.activity.map((a) => (
               <li key={a.id} className="flex items-center gap-3 text-sm">
                 <MugguThumb trail={d.trails[a.id] ?? []} label={`${a.person_name}'s questions`} />

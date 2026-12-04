@@ -83,7 +83,7 @@ test.describe("phone width", () => {
     await expect(page.getByRole("dialog").getByRole("link", { name: "Tests" })).toBeVisible();
   });
 
-  test("a test page with sessions and a question with code fit without sideways scrolling", async ({ page, baseURL }) => {
+  test("a test page with sessions, a question with code and the dashboard with a live session fit without sideways scrolling", async ({ page, baseURL }) => {
     // clientWidth, not innerWidth: with mobile emulation the visual viewport grows to fit overflowing content.
     const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     await signIn(page);
@@ -123,9 +123,19 @@ test.describe("phone width", () => {
     await page.goto(new URL(invite.url as string).pathname + new URL(invite.url as string).hash);
     await page.getByRole("checkbox", { name: /I agree/ }).click();
     await page.getByRole("button", { name: "Start the assessment" }).click();
-    await expect(page.getByRole("heading", { level: 1, name: "Question 1" })).toBeVisible();
+    const heading = page.getByRole("heading", { level: 1, name: "Question 1" });
+    await expect(heading).toBeVisible();
+    // The first question opens at the top with focus on its heading, not at the intro's scroll position.
+    await expect(heading).toBeFocused();
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
     await expect(page.locator("pre")).toBeVisible();
     expect(await overflow()).toBeLessThanOrEqual(0);
     await expect(page.getByRole("button", { name: "End test" })).toBeInViewport();
+
+    // The dashboard with a live session (and its tables) still fits: the tables scroll inside their own box.
+    await page.goto("/admin");
+    await expect(page.getByRole("heading", { name: "Live sessions" })).toBeVisible();
+    await expect(page.getByText("Phone Person").first()).toBeVisible();
+    expect(await overflow()).toBeLessThanOrEqual(0);
   });
 });

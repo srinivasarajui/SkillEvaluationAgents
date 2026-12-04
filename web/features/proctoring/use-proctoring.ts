@@ -58,7 +58,7 @@ export interface ProctoringOptions {
 
 export interface Proctoring {
   enabled: boolean;
-  fullscreen: { supported: boolean; active: boolean; request(): void };
+  fullscreen: { supported: boolean; active: boolean; request(): void; exit(): void };
   camera: { on: boolean; available: boolean; withdrawn: boolean; turnOff(): void; turnOn(): void };
   faceChecks: "off" | "starting" | "running" | "unavailable";
   /** Short, polite status for an aria-live region (never a warning). */
@@ -333,6 +333,9 @@ export function useProctoring(o: ProctoringOptions): Proctoring {
     // Only ever from a click; refusal is fine.
     void document.documentElement.requestFullscreen?.().catch(() => {});
   }, []);
+  const exitFullscreen = useCallback(() => {
+    if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => {});
+  }, []);
   const turnOff = useCallback(() => {
     note({ type: "camera_off" });
     storage.set(withdrawnKey, "1");
@@ -347,7 +350,7 @@ export function useProctoring(o: ProctoringOptions): Proctoring {
 
   return {
     enabled,
-    fullscreen: { supported: fullscreenSupported(), active: fsActive, request: requestFullscreen },
+    fullscreen: { supported: fullscreenSupported(), active: fsActive, request: requestFullscreen, exit: exitFullscreen },
     camera: { on: cameraOn, available: o.level === "camera" && !!o.cameraConsented, withdrawn: cameraWithdrawn, turnOff, turnOn },
     faceChecks,
     announcement,

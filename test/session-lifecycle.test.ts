@@ -324,10 +324,11 @@ describe("exposure control (FR-57)", () => {
     expect(last.json.end_reason).toBe("exhausted");
   });
 
-  it("never stalls: a bank far from the start level is still used", async () => {
+  it("bank-only: questions outside the guardrail envelope are never served (REQUIREMENTS §5.4)", async () => {
     const { testId } = await bankTest(2, { start_difficulty: 5 }, 1);
-    const { items } = await runAll((await invite(testId)).token);
-    expect(items).toHaveLength(2);
+    const { items, last } = await runAll((await invite(testId)).token);
+    expect(items).toHaveLength(0);
+    expect(last.json.end_reason).toBe("exhausted");
   });
 });
 

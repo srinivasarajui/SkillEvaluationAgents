@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import type { Chip, ScopeTerm } from "./model";
 import { ScopeBadge } from "./scope-badge";
 import { ScopeChipEditor } from "./scope-chips";
@@ -30,6 +31,36 @@ function Harness({ initial = [], onChange, onCreateTerm }: { initial?: Chip[]; o
     />
   );
 }
+
+describe("ScopeChipEditor inside a dialog", () => {
+  it("Escape closes the suggestions only; the dialog and the unsaved chips stay", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    render(
+      <Dialog open onOpenChange={onOpenChange}>
+        <DialogContent>
+          <DialogTitle>Scope</DialogTitle>
+          <DialogDescription>Edit the scope.</DialogDescription>
+          <Harness />
+        </DialogContent>
+      </Dialog>,
+    );
+    const input = screen.getByRole("combobox", { name: "Add a chip" });
+    await user.type(input, "Rea");
+    await user.keyboard("{Enter}");
+    await user.type(input, "Re");
+    expect(screen.getByRole("listbox", { name: "Suggestions" })).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(input).toHaveProperty("value", "");
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.getByText("React")).toBeTruthy();
+    // With the list closed and nothing typed, Escape closes the dialog as usual.
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+});
 
 describe("ScopeChipEditor", () => {
   it("adds a chip from the suggestions with the keyboard, then picks a version", async () => {

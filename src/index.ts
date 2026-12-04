@@ -67,6 +67,6 @@ export default {
     // Weekly Bank Steward run: statistics and proposals for staff to review.
     if (controller.cron === STEWARD_CRON) ctx.waitUntil(runSteward(env, "cron").then((r) => console.log(`steward: ${r.created} proposal(s)`)));
     // Proctoring retention: snapshots and raw events older than 90 days.
-    ctx.waitUntil(purgeProctoringData(env).then((r) => (r.snapshots || r.events) && console.log(`purged ${r.snapshots} snapshot(s), ${r.events} proctoring event(s)`)));
+    ctx.waitUntil(purgeProctoringData(env).then((r) => (r.snapshots || r.events || r.clients) && console.log(`purged ${r.snapshots} snapshot(s), ${r.events} proctoring event(s), ${r.clients} client record(s)`)));
   },
 } satisfies ExportedHandler<Env>;

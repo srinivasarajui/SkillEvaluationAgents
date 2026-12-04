@@ -204,16 +204,14 @@ function Runner({ token, info }: { token: string; info: TakeInfo }) {
 
   const ended = useCallback(() => queryClient.invalidateQueries({ queryKey: ["take", token], exact: true }), [queryClient, token]);
 
-  // A new question: reset the answer, move focus to the question for screen readers and keyboard users.
+  // A new question (the first one too, after the long intro): reset the answer, scroll to the top and move
+  // focus to the question for screen readers and keyboard users.
   useEffect(() => {
     if (!item || shownId.current === item.id) return;
-    const first = shownId.current === null;
     shownId.current = item.id;
     setAnswer(initialAnswer(item));
-    if (!first) {
-      window.scrollTo({ top: 0 });
-      headingRef.current?.focus();
-    }
+    window.scrollTo({ top: 0 });
+    headingRef.current?.focus();
   }, [item]);
 
   useEffect(() => {

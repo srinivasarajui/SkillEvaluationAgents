@@ -18,19 +18,23 @@ export function ProctoringIndicator({ level, p }: { level: ProctoringLevel; p: P
         {p.camera.on ? <Camera className="size-3.5" aria-hidden /> : <ShieldCheck className="size-3.5" aria-hidden />}
         {p.camera.on ? "Camera on" : "Proctoring on"}
       </span>
-      {p.fullscreen.supported && !p.fullscreen.active && (
-        <Button type="button" variant="ghost" size="sm" onClick={p.fullscreen.request} title="Full screen">
+      {/* Each control stays mounted and only changes its state or label, so keyboard focus is never lost. */}
+      {p.fullscreen.supported && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={p.fullscreen.active ? p.fullscreen.exit : p.fullscreen.request}
+          aria-pressed={p.fullscreen.active}
+          title={p.fullscreen.active ? "Leave full screen" : "Full screen"}
+        >
           <Maximize aria-hidden /> <span className="sr-only sm:not-sr-only">Full screen</span>
         </Button>
       )}
-      {p.camera.available && p.camera.on && (
-        <Button type="button" variant="ghost" size="sm" onClick={p.camera.turnOff} title="Turn off camera">
-          <CameraOff aria-hidden /> <span className="sr-only sm:not-sr-only">Turn off camera</span>
-        </Button>
-      )}
-      {p.camera.available && p.camera.withdrawn && (
-        <Button type="button" variant="ghost" size="sm" onClick={p.camera.turnOn} title="Turn on camera">
-          <Camera aria-hidden /> <span className="sr-only sm:not-sr-only">Turn on camera</span>
+      {p.camera.available && (
+        <Button type="button" variant="ghost" size="sm" onClick={p.camera.withdrawn ? p.camera.turnOn : p.camera.turnOff}>
+          {p.camera.withdrawn ? <Camera aria-hidden /> : <CameraOff aria-hidden />}
+          <span className="sr-only sm:not-sr-only">{p.camera.withdrawn ? "Turn on camera" : "Turn off camera"}</span>
         </Button>
       )}
       <span className="sr-only" role="status" aria-live="polite">

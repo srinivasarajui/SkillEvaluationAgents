@@ -96,9 +96,11 @@
   /* Depth: one soft, offset shadow for floating layers */
   --shadow-pop: 0 6px 18px -8px light-dark(oklch(0.24 0.06 275 / 0.35), oklch(0 0 0 / 0.6));
 
-  /* Muggu: dots and strokes on the ground (admin thumbnails) */
-  --muggu-dot: light-dark(oklch(0.72 0.03 275), oklch(0.5 0.035 275));
+  /* Muggu: dots and strokes on the ground (admin thumbnails). Each mark is at least 3:1 on --background and
+     --card (dot 3.7/3.9 light, 3.8/3.5 dark); the current-question mark uses the turmeric ink on light ground. */
+  --muggu-dot: light-dark(oklch(0.6 0.035 275), oklch(0.55 0.035 275));
   --muggu-stroke: var(--foreground);
+  --muggu-current: light-dark(var(--turmeric-ink), var(--turmeric));
 
   /* App chrome: the indigo band and rail, rice-flour white on it */
   --sidebar: var(--indigo);
@@ -129,6 +131,7 @@
   --destructive: oklch(0.82 0.09 22);
   --muggu-dot: oklch(0.6 0.06 274);
   --muggu-stroke: var(--rice);
+  --muggu-current: var(--turmeric);
   background-color: var(--indigo);
   color: var(--rice);
 }

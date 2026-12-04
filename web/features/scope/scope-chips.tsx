@@ -154,7 +154,10 @@ export function ScopeChipEditor({
                 } else if (e.key === "Enter") {
                   e.preventDefault();
                   if (open && suggestions[active]) add(suggestions[active]!);
-                } else if (e.key === "Escape") {
+                } else if (e.key === "Escape" && query) {
+                  // Close the suggestions (clear the text) only; a surrounding dialog stays open.
+                  e.preventDefault();
+                  e.stopPropagation();
                   setQuery("");
                 }
               }}

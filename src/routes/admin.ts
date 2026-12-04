@@ -15,12 +15,17 @@ import {
 import { sessionTrails, weeklyCounts } from "../services/muggu";
 import { defaultLevelFor } from "../services/proctoring";
 import { loadReport, recomputeAndStore } from "../services/results";
-import { checkStoredQuestion, generateInScope, questionScopeStatements, sessionScopeSummary, snapshotTestScope } from "../services/scope";
+import { bankScopeFilter, checkStoredQuestion, generateInScope, questionScopeStatements, sessionScopeSummary, snapshotTestScope } from "../services/scope";
 import { startEvaluation } from "../services/session";
 import { access, ensureParticipantAccount, hasPendingStaffInvitation, PENDING_STAFF, type PersonRow } from "./access";
 import { groups, personTeamId, setPersonTeam } from "./groups";
 
 // ---- Helpers ----------------------------------------------------------------------------------
+/** Session columns that are proctoring data: returned to staff with proctoring.view only. */
+const PROCTORING_SESSION_FIELDS = [
+  "client_ip", "client_user_agent", "client_lease_id", "client_lease_expires_at", "proctoring_consent_json", "proctoring_override_reason",
+] as const;
+
 async function getTopic(db: D1Database, id: string): Promise<TopicRow> {
   const t = await db.prepare("SELECT * FROM topics WHERE id = ?").bind(id).first<TopicRow>();
   if (!t) fail(404, "Topic not found");
@@ -187,6 +192,7 @@ const content = new Hono<AppEnv>()
   // ---- Dashboard -------------------------------------------------------------------------------
   .get("/dashboard", requirePermission("dashboard.view"), async (c) => {
     const db = c.env.DB;
+    const canSeeProctoring = principal(c).permissions.has("proctoring.view");
     const since = addMs(nowIso(), -30 * 86_400_000);
     const week = addMs(nowIso(), -7 * 86_400_000);
     const eightWeeks = addMs(nowIso(), -56 * 86_400_000);
@@ -249,11 +255,11 @@ const content = new Hono<AppEnv>()
            group_concat(DISTINCT e.type) AS types
          FROM session_events e JOIN sessions s ON s.id = e.session_id JOIN tests t ON t.id = s.test_id JOIN people p ON p.id = s.person_id
          GROUP BY s.id HAVING n >= ?1
-         UNION ALL
+         ${canSeeProctoring ? `UNION ALL
          SELECT s.id, p.name, t.title, (SELECT COUNT(*) FROM proctor_events pe WHERE pe.session_id = s.id AND pe.severity != 'info'),
            ir.computed_at, ir.level || ' proctoring concern'
          FROM integrity_reviews ir JOIN sessions s ON s.id = ir.session_id JOIN tests t ON t.id = s.test_id JOIN people p ON p.id = s.person_id
-         WHERE ir.status = 'open' AND ir.level IN ('medium', 'high')
+         WHERE ir.status = 'open' AND ir.level IN ('medium', 'high')` : ""}
          ORDER BY at DESC LIMIT 10`,
       ).bind(INTEGRITY_FLAG_EVENTS).all<{ session_id: string; person_name: string; test_title: string; n: number; at: string; types: string }>(),
       db.prepare(
@@ -404,6 +410,13 @@ const content = new Hono<AppEnv>()
   .patch("/questions/:id", requirePermission("questions.manage"), json(questionPatch), async (c) => {
     const row = await getQuestion(c.env.DB, c.req.param("id"));
     const raw = c.req.valid("json");
+    // FR-6, FR-52: making a generated question live is an approval, so it needs questions.review and is
+    // recorded the same way as a bulk approve. Hand-written questions can be activated by their managers.
+    const p = principal(c);
+    const activating = raw.status === "active" && row.status !== "active";
+    if (activating && row.source !== "manual" && !p.permissions.has("questions.review")) {
+      fail(403, 'Approving a generated question needs the "questions.review" permission');
+    }
     if (Object.keys(raw).length === 1 && "status" in raw && raw.status) {
       await c.env.DB.prepare("UPDATE questions SET status = ?, updated_at = ? WHERE id = ?").bind(raw.status, nowIso(), row.id).run();
     } else {
@@ -415,6 +428,13 @@ const content = new Hono<AppEnv>()
         `UPDATE questions SET difficulty = ?, focus = ?, prompt = ?, content_json = ?, answer_key_json = ?, status = ?, updated_at = ? WHERE id = ?`,
       ).bind(q.data.difficulty, q.data.focus, q.data.prompt, JSON.stringify(shown), JSON.stringify(key), status, nowIso(), row.id).run();
       await checkStoredQuestion(c.env, row.id, "never");
+    }
+    if (activating) {
+      const at = nowIso();
+      await c.env.DB.prepare(
+        `UPDATE questions SET reviewed_by = ?, reviewed_at = ?, retired_reason = NULL,
+           scope_check = CASE WHEN scope_check = 'fail' THEN 'overridden' ELSE scope_check END WHERE id = ?`,
+      ).bind(p.actorId, at, row.id).run();
     }
     return c.json({ question: presentQuestion(await getQuestion(c.env.DB, row.id)) });
   })
@@ -543,18 +563,30 @@ const content = new Hono<AppEnv>()
   .post("/tests/:id/publish", requirePermission("tests.publish"), async (c) => {
     const t = await getTest(c.env.DB, c.req.param("id"));
     requireDraft(t);
-    if (t.source_mode === "bank_only") {
-      // Only questions the test can serve count: those in the selected sub-topics (or in no sub-topic).
-      const { results } = await c.env.DB.prepare(
-        `SELECT tp.name, (SELECT COUNT(*) FROM questions q WHERE q.topic_id = tt.topic_id AND q.status = 'active'
-             AND (json_array_length(tt.subtopic_ids_json) = 0 OR q.subtopic_id IS NULL
-                  OR q.subtopic_id IN (SELECT value FROM json_each(tt.subtopic_ids_json)))) AS n
-         FROM test_topics tt JOIN topics tp ON tp.id = tt.topic_id WHERE tt.test_id = ?`,
-      ).bind(t.id).all<{ name: string; n: number }>();
-      const empty = results.filter((r) => r.n === 0).map((r) => r.name);
-      if (empty.length) fail(409, `Bank-only test needs active bank questions for every topic (missing: ${empty.join(", ")})`);
-    }
     await snapshotTestScope(c.env.DB, t.id); // FR-43: the effective scope is frozen at publish
+    if (t.source_mode === "bank_only") {
+      // Only questions the test can serve count: the allowed types, in the selected sub-topics (or in no
+      // sub-topic), and inside the frozen scope (the same filter selection uses).
+      const scoped = await getTest(c.env.DB, t.id);
+      const types = JSON.stringify(parseJson<string[]>(t.question_types_json, []));
+      const { results: topics } = await c.env.DB.prepare(
+        "SELECT tt.topic_id, tt.subtopic_ids_json, tp.name FROM test_topics tt JOIN topics tp ON tp.id = tt.topic_id WHERE tt.test_id = ?",
+      ).bind(t.id).all<{ topic_id: string; subtopic_ids_json: string; name: string }>();
+      const empty: string[] = [];
+      for (const tt of topics) {
+        const filter = await bankScopeFilter(c.env, scoped, tt.topic_id);
+        const r = await c.env.DB.prepare(
+          `SELECT COUNT(*) AS n FROM questions q WHERE q.topic_id = ? AND q.status = 'active'
+             AND q.type IN (SELECT value FROM json_each(?))
+             AND (json_array_length(?) = 0 OR q.subtopic_id IS NULL OR q.subtopic_id IN (SELECT value FROM json_each(?)))
+             AND ${filter.sql}`,
+        ).bind(tt.topic_id, types, tt.subtopic_ids_json, tt.subtopic_ids_json, ...filter.binds).first<{ n: number }>();
+        if (!r?.n) empty.push(tt.name);
+      }
+      if (empty.length) {
+        fail(409, `Bank-only test needs active bank questions of its question types and scope for every topic (missing: ${empty.join(", ")})`);
+      }
+    }
     await c.env.DB.prepare("UPDATE tests SET status = 'published', updated_at = ? WHERE id = ?").bind(nowIso(), t.id).run();
     return c.json({ test: await testDetail(c.env.DB, t.id) });
   })
@@ -686,7 +718,12 @@ const content = new Hono<AppEnv>()
         : Promise.resolve({ results: [] as { id: string; scope_check: string }[] }),
     ]);
     const scopeCheckOf = new Map(scopeChecks.results.map((r) => [r.id, r.scope_check]));
-    const { token_hash: _omit, account_token_hash: _omit2, ...session } = s;
+    const { token_hash: _omit, account_token_hash: _omit2, ...rest } = s;
+    // Proctoring data (network address, browser, camera consent, device lease, accommodation note) is for proctoring.view only.
+    const session: Omit<typeof rest, (typeof PROCTORING_SESSION_FIELDS)[number]> & Partial<typeof rest> = { ...rest };
+    if (!principal(c).permissions.has("proctoring.view")) {
+      for (const k of PROCTORING_SESSION_FIELDS) delete (session as Record<string, unknown>)[k];
+    }
     return c.json({
       session: { ...session, cohort_name: groupNames?.cohort_name ?? null, team_name: groupNames?.team_name ?? null },
       person,

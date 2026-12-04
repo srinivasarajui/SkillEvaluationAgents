@@ -158,9 +158,9 @@ export const proctoring = new Hono<AppEnv>()
     const s = await byToken(c.env, c.req.param("token"));
     await requireLive(c.env, s);
     if (effectiveLevel(s) === "off") return c.json({ conflict: false, level: "off" as const });
-    const { conflict } = await touchLease(c.env, s, c.req.valid("json").lease_id);
+    const { conflict, recorded } = await touchLease(c.env, s, c.req.valid("json").lease_id);
     const changed = await checkClientChange(c.env, s, c.req.raw);
-    if (conflict || changed) await refreshSummary(c.env, s);
+    if (recorded || changed) await refreshSummary(c.env, s);
     return c.json({ conflict, level: effectiveLevel(s) });
   })
 
@@ -180,9 +180,9 @@ export const proctoring = new Hono<AppEnv>()
     if (events.some((e) => !PASSIVE_EVENTS.has(e.type))) {
       await c.env.DB.prepare("UPDATE sessions SET last_activity_at = ? WHERE id = ? AND status = 'in_progress'").bind(nowIso(), s.id).run();
     }
-    if (input.lease_id) await touchLease(c.env, s, input.lease_id);
-    await checkClientChange(c.env, s, c.req.raw);
-    await refreshSummary(c.env, s);
+    const lease = input.lease_id ? await touchLease(c.env, s, input.lease_id) : null;
+    const changed = await checkClientChange(c.env, s, c.req.raw);
+    if (events.length || lease?.recorded || changed) await refreshSummary(c.env, s);
     return c.json({ recorded: events.length });
   })
 

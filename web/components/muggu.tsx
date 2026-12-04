@@ -40,7 +40,7 @@ export function MugguStrip({ progress, className }: { progress: Progress; classN
             cy={l.cy}
             r={l.r}
             fill="none"
-            stroke={l.current ? "var(--turmeric)" : "var(--muggu-stroke)"}
+            stroke={l.current ? "var(--muggu-current)" : "var(--muggu-stroke)"}
             strokeWidth={1.2}
             data-loop
           />
@@ -51,7 +51,7 @@ export function MugguStrip({ progress, className }: { progress: Progress; classN
             cx={d.x}
             cy={d.y}
             r={d.state === "current" ? 3.6 : d.state === "answered" ? 2.6 : 2}
-            fill={d.state === "current" ? "var(--turmeric)" : d.state === "answered" ? "var(--muggu-stroke)" : "var(--muggu-dot)"}
+            fill={d.state === "current" ? "var(--muggu-current)" : d.state === "answered" ? "var(--muggu-stroke)" : "var(--muggu-dot)"}
             data-state={d.state}
           />
         ))}
@@ -89,7 +89,7 @@ export function MugguThumb({ trail, label, className }: { trail: MugguDot[]; lab
               ) : (
                 <g key={i}>
                   <circle cx={d.x} cy={d.y} r={d.r} fill={d.score === null ? "none" : topicHue(d.topic_id)} stroke={topicHue(d.topic_id)} strokeWidth={d.score === null ? 1 : 0} />
-                  {d.state === "current" && <circle cx={d.x} cy={d.y} r={3.9} fill="none" stroke="var(--turmeric)" strokeWidth={1.1} />}
+                  {d.state === "current" && <circle cx={d.x} cy={d.y} r={3.9} fill="none" stroke="var(--muggu-current)" strokeWidth={1.1} />}
                 </g>
               ),
             )}

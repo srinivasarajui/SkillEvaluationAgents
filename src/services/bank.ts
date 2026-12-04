@@ -875,7 +875,7 @@ export const bulkRequest = z.object({
 });
 export type BulkRequest = z.infer<typeof bulkRequest>;
 
-/** Actions that need questions.review (the rest need questions.manage or questions.review). */
+/** Actions that need questions.review (the rest are bank management and need questions.manage). */
 export const REVIEW_ACTIONS: ReadonlySet<BulkRequest["action"]> = new Set(["approve", "approve_passing", "reject"]);
 
 /** Apply a bulk review action. Returns how many questions changed. */

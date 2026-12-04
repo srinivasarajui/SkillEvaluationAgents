@@ -72,7 +72,9 @@ export const bank = new Hono<AppEnv>()
   .post("/questions/bulk", requirePermission(...VIEW), json(bulkRequest), async (c) => {
     const req = c.req.valid("json");
     const p = principal(c);
-    if (REVIEW_ACTIONS.has(req.action) && !p.permissions.has("questions.review")) fail(403, 'You need the "questions.review" permission');
+    if (REVIEW_ACTIONS.has(req.action)) {
+      if (!p.permissions.has("questions.review")) fail(403, 'You need the "questions.review" permission');
+    } else if (!p.permissions.has("questions.manage")) fail(403, 'You need the "questions.manage" permission');
     return c.json(await bulkReview(c.env.DB, req, p.actorId));
   })
 

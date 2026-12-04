@@ -46,9 +46,18 @@ describe("ChatPanel", () => {
   it("offers example openers and sends the typed message", async () => {
     await renderWithRouter(<ChatPanel mode="test_builder" />);
     await userEvent.click(await screen.findByRole("button", { name: "I need a hiring test for frontend developers" }));
+    expect(document.activeElement).toBe(screen.getByLabelText("Message to the Test Builder"));
     expect(chat.sendMessage).toHaveBeenCalledWith({ role: "user", parts: [{ type: "text", text: "I need a hiring test for frontend developers" }] });
     await userEvent.type(screen.getByLabelText("Message to the Test Builder"), "Hello{Enter}");
     expect(chat.sendMessage).toHaveBeenLastCalledWith({ role: "user", parts: [{ type: "text", text: "Hello" }] });
+  });
+
+  it("Start over clears the conversation and keeps focus in the chat (on the composer)", async () => {
+    chat.messages = [{ id: "u1", role: "user", parts: [{ type: "text", text: "Hi" }] }];
+    await renderWithRouter(<ChatPanel mode="test_builder" />);
+    await userEvent.click(await screen.findByRole("button", { name: /Start over/ }));
+    expect(chat.clearHistory).toHaveBeenCalled();
+    expect(document.activeElement).toBe(screen.getByLabelText("Message to the Test Builder"));
   });
 
   it("shows an approval card; Approve and Change answer it, and the composer waits meanwhile", async () => {
@@ -76,6 +85,7 @@ describe("ChatPanel", () => {
     expect(screen.getByText("Waiting for you to approve or change the step above.")).toBeTruthy();
     await userEvent.click(within(card).getByRole("button", { name: "Approve" }));
     expect(chat.addToolApprovalResponse).toHaveBeenCalledWith({ id: "ap1", approved: true });
+    expect(document.activeElement).toBe(screen.getByLabelText("Message to the Test Builder"));
     await userEvent.click(within(card).getByRole("button", { name: "Change" }));
     expect(chat.addToolApprovalResponse).toHaveBeenLastCalledWith({ id: "ap1", approved: false });
     expect(document.activeElement).toBe(screen.getByLabelText("Message to the Test Builder"));

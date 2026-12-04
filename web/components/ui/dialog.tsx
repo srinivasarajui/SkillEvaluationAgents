@@ -7,7 +7,18 @@ export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
 export const DialogClose = DialogPrimitive.Close;
 
-export function DialogContent({ className, children, ...props }: React.ComponentProps<typeof DialogPrimitive.Content>) {
+/**
+ * Escape inside a combobox that is showing suggestions (or holds typed text) belongs to the combobox: it closes
+ * the list or clears the text. Radix listens for Escape in the capture phase, so the dialog must step aside here,
+ * or the whole dialog (and any unsaved edits) would close.
+ */
+export function escapeBelongsToCombobox(target: EventTarget | null) {
+  const el = target instanceof HTMLElement ? target.closest<HTMLElement>('[role="combobox"]') : null;
+  if (!el) return false;
+  return el.getAttribute("aria-expanded") === "true" || (el instanceof HTMLInputElement && el.value !== "");
+}
+
+export function DialogContent({ className, children, onEscapeKeyDown, ...props }: React.ComponentProps<typeof DialogPrimitive.Content>) {
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-foreground/40 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0" />
@@ -17,6 +28,10 @@ export function DialogContent({ className, children, ...props }: React.Component
           "fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-lg border bg-popover p-6 text-popover-foreground shadow-lg duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0",
           className,
         )}
+        onEscapeKeyDown={(e) => {
+          if (escapeBelongsToCombobox(e.target)) e.preventDefault();
+          onEscapeKeyDown?.(e);
+        }}
         {...props}
       >
         {children}
