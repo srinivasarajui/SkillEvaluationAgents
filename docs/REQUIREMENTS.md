@@ -1,4 +1,4 @@
-# Ardhamaindha? by Vasista — Requirements (v0.3)
+# Ardhamaindha? by Vasista — Requirements (v0.3.1)
 
 > v0.3 makes the backend **agentic** (Cloudflare Agents SDK and Workflows) and adds:
 > - adaptive difficulty chosen by a Calibrator agent within code guardrails;
@@ -15,7 +15,8 @@
 
 | Version | Date | Changes |
 |---|---|---|
-| **v0.3** | 2026-12-04 | **New FRs:**<ul><li>FR-37–41: accounts, roles, cohorts, teams</li><li>FR-42–48: scope model and scope discipline</li><li>FR-49–52: question bank generation</li><li>FR-53–55: Bank Steward</li><li>FR-56–58: exposure control</li><li>FR-59–63: Calibrator</li><li>FR-64–68: staff agents, review gates, rollout</li></ul>**Changed FRs:** FR-2, 5, 6, 9, 11, 12, 13, 17, 18, 19, 21, 25, 26, 30, 31, 32, 34, 35.<br>**Other sections:** §5 rewritten for the Calibrator and exposure control; §2, §6, §7, §8, §9, §10 and §11 updated |
+| **v0.3.1** | 2026-12-04 | Review fixes:<ul><li>per-topic recommendation; guardrails re-checked on the served item;</li><li>tiered exposure selection with one fallback order;</li><li>hiring tests default to `bank_only`, and live items are reviewed before reuse;</li><li>fixed scoring prior, and follow-ups excluded from θ;</li><li>advisory second opinion, review gate with a timeout rule;</li><li>testable determinism and guardrail definitions;</li><li>Steward fit statistics, `rotate_out` and relabel policy;</li><li>`shadow` runtime;</li><li>concurrency lock and agent security.</li></ul>Changed: FR-6, 9, 12, 18, 19, 26, 30, 54, 55, 57, 60–64, 66, 67; §5; §6; NFR-4, 6, 8, 9, 10; §11 |
+| v0.3 | 2026-12-04 | **New FRs:**<ul><li>FR-37–41: accounts, roles, cohorts, teams</li><li>FR-42–48: scope model and scope discipline</li><li>FR-49–52: question bank generation</li><li>FR-53–55: Bank Steward</li><li>FR-56–58: exposure control</li><li>FR-59–63: Calibrator</li><li>FR-64–68: staff agents, review gates, rollout</li></ul>**Changed FRs:** FR-2, 5, 6, 9, 11, 12, 13, 17, 18, 19, 21, 25, 26, 30, 31, 32, 34, 35.<br>**Other sections:** §5 rewritten for the Calibrator and exposure control; §2, §6, §7, §8, §9, §10 and §11 updated |
 | v0.2 | 2026-11 | Adaptive, agent-conducted evaluation; replaces the v0.1 fixed test |
 
 Changed requirements are marked *(changed in v0.3)*. FR numbers are stable: existing numbers keep their meaning, and new requirements get new numbers.
@@ -78,7 +79,11 @@ Hiring tests default to `evaluator`; internal tests default to `candidate_full`.
 - **FR-5** *(changed in v0.3)* Admin generates questions through the **Question Author** and **BankBuildWorkflow** (FR-49–52). The single-cell `POST /questions/generate` stays, implemented as a one-cell build. Generated questions are stored with `source = ai`.
 - **FR-6** *(changed in v0.3)* Bank questions have a status: `draft` (not used in tests), `active` or `retired`. A retired question also records a reason (`rejected_draft`, `steward`, `manual`, …).
   - Generated questions start as `draft` for review.
-  - Questions generated **live during a session** (bank gap, `hybrid`/`ai_only`) must pass the scope check (FR-46). They are stored as `active` + `source = ai_live` and flagged for review.
+  - Questions generated **live during a session** (bank gap, `hybrid`/`ai_only`) must pass structural validation and the scope check (FR-46) before they are shown. *(changed in v0.3.1)*
+    - **Storage:** they are stored as `draft` with `source = ai_live`, so nobody else is served them until a reviewer approves them.
+    - **Scoring for that person:** they count at their stated difficulty, and a review task is opened.
+    - **After the session:** they are blind-solved and their difficulty is estimated. A failed blind-solve removes the item from that person's score (logged, and a reviewer can restore it).
+    - **Report:** it states how many live items were scored.
 - **FR-7** Generated questions are validated for structure: an MCQ has exactly one correct option for `mcq_single`; matching pairs are complete; ordering has ≥ 3 items; text and coding questions have a rubric and a reference answer. Invalid output is rejected.
 - **FR-8** Answer keys, rubrics and reference answers are **never** sent to the test taker.
 
@@ -89,16 +94,23 @@ Hiring tests default to `evaluator`; internal tests default to `candidate_full`.
   - start difficulty (default 3);
   - maximum number of questions (safety cap, default 40);
   - allowed question types;
-  - question source mode (`hybrid` default, `bank_only`, `ai_only`);
+  - question source mode (`bank_only`, `hybrid`, `ai_only`). *(changed in v0.3.1)* The default is set by purpose: `bank_only` for hiring and `hybrid` for internal tests. `ai_only` is not allowed for hiring tests;
   - follow-ups on/off and the maximum follow-ups per question (default 1);
   - report visibility;
-  - **new in v0.3:** scope narrowing (FR-43), default cohort, surprise rate (default 0.15, range 0–0.30), exposure window (default 90 days), exposure soft cap (default 3 per question per cohort or team per window), and optionally the expected sessions per 90 days.
+  - **new in v0.3:**
+    - scope narrowing (FR-43);
+    - default cohort (required for hiring tests);
+    - surprise rate (default 0.15, range 0–0.30);
+    - exposure window (default 90 days) and exposure soft cap (default 3 per question per cohort or team per window);
+    - optionally, the expected sessions per 90 days;
+    - **hold for review** (default on for hiring, off for internal; FR-66).
+  - The start difficulty is used only to route the first items. It does not change how answers are scored (FR-26).
 - **FR-10** A test targets ≥ 1 topic, each with a weight and an optional subset of its sub-topics (none selected = all).
 - **FR-11** *(changed in v0.3)* Lifecycle: `draft` → `published` → `archived`. Only drafts can be edited; only published tests accept invitations. The effective scope is snapshotted at publish.
 
 ### 4.4 Invitations
 - **FR-12** *(changed in v0.3)* Staff invite a person (name, email, kind `candidate`/`employee`, **cohort** and, for employees, **team**) to a published test.
-  - The cohort defaults to the test's default cohort; the team defaults to the person's team.
+  - The cohort defaults to the test's default cohort; the team defaults to the person's team. A hiring invitation must have a cohort. *(changed in v0.3.1)*
   - Employees with an account see the test under "My tests". Candidates get a unique link that expires (default 7 days).
   - Only a hash of the token is stored.
 - **FR-13** *(changed in v0.3)* Staff can list sessions per test and revoke an unused invitation. Invitation emails are sent when an email provider is configured; otherwise the link is shown to the staff member, who shares it.
@@ -111,16 +123,18 @@ Hiring tests default to `evaluator`; internal tests default to `candidate_full`.
   - the first item is random (FR-59);
   - after that, the **Calibrator** agent chooses the topic, sub-topic, type and difficulty within code guardrails (FR-60–62);
   - the engine's deterministic recommendation is the fallback.
-- **FR-18** *(changed in v0.3)* **Question source** ✅ (`hybrid`): use an active bank question that:
+- **FR-18** *(changed in v0.3.1)* **Question source** ✅. Use an active bank question that:
   - is **in the session's effective scope**;
   - **has not been shown to this person before**;
-  - matches the target (nearest difficulty within ±1);
+  - is of the target type;
+  - has a difficulty within ±1 of the target **and** within the step and recommendation limits (FR-60), preferring the exact difficulty;
   - is **least exposed** to the session's cohort and team in the current season (FR-56–58).
 
-  Otherwise the *Question Author* writes one on the spot. It must pass the scope check before it is shown, and it is added to the bank.
+  The search order and the fallbacks are fixed (FR-57, §5.4). In `hybrid` tests, when no such question exists, even over the exposure cap, the *Question Author* writes one on the spot. It must pass the scope check before it is shown, and it is handled as in FR-6.
 - **FR-19** *(changed in v0.3)* **Interview-style follow-ups** ✅: after a `text` or `coding` answer, the *Interviewer* may propose a follow-up that probes reasoning ("Why did you choose X over Y?", "What breaks if…?").
   - It is asked only if all of these hold: follow-ups are enabled, the per-question limit isn't reached, at least 2 minutes remain, it does not reveal the answer, and it **passes the scope check** (FR-46).
-  - Follow-ups are graded like text items, at half weight.
+  - Follow-ups are graded like text items against their own rubric. They are shown in the report as evidence and observations, but **do not count towards θ or the 0–10 score** *(changed in v0.3.1; scoring version 2)*. Their content depends on the person's answer, so they are not independent measurements. Sessions scored before this change keep the old half-weight rule.
+  - The follow-up scope check is the code check plus the Scope Judge within a 3-second budget. If the judge is late or fails, the follow-up is dropped.
 - **FR-20** **Coding** ✅: candidates write code in a browser editor. v1 grades it by **AI review** (correctness, edge cases, complexity, design, readability); the design allows adding sandboxed test execution later (§10).
 - **FR-21** *(changed in v0.3)* MCQ options, matching right-hand items and ordering items are **shuffled per session**, using the session's seeded RNG. The item snapshot stores the shuffled order and the matching answer key.
 - **FR-22** If AI grading fails during the test, the taker is not blocked: the item is stored as answered/ungraded, the engine continues with what it knows, and the item is graded after the session (§4.6).
@@ -137,20 +151,24 @@ Hiring tests default to `evaluator`; internal tests default to `candidate_full`.
   - The result also includes feedback and a confidence.
   - Answers are treated as untrusted data (prompt-injection guard).
   - The Grader **never penalises an answer for not mentioning a technology outside the scope** (FR-48).
-- **FR-26** *(changed in v0.3: wording only)* **Topic score 0–10** ✅ = the final ability estimate θ (partial-credit Rasch model, §5.3) mapped linearly from 0.5–5.5 to 0–10, one decimal. Also stored: number of items and standard error (shown as "± x"). Scores are computed only by code, from the stored item grades.
+- **FR-26** *(changed in v0.3.1)* **Topic score 0–10** ✅ = the final ability estimate θ (partial-credit Rasch model, §5.3) mapped linearly from 0.5–5.5 to 0–10, one decimal.
+  - Also stored: number of items and standard error (shown as "± x").
+  - Scores are computed only by code, from the stored item grades.
+  - The estimate uses **one fixed prior for every test**, so the same answers to the same items get the same score whatever start difficulty or seniority the test has.
+  - Each session records its scoring version, and re-evaluation keeps it.
 - **FR-27** **Overall score 0–10** = weighted mean of topic scores (topics with no items are reported as "not assessed" and excluded).
 - **FR-28** Level labels: 0–1.9 *Novice*, 2–3.9 *Beginner*, 4–5.9 *Intermediate*, 6–7.9 *Advanced*, 8–10 *Expert*.
 - **FR-29** Sub-topic results are not scored separately ✅; they appear in the report as observations.
-- **FR-30** *(changed in v0.3)* After the session ends, a durable **EvaluationWorkflow** runs. Its steps:
+- **FR-30** *(changed in v0.3.1)* After the session ends, a durable **evaluation workflow** runs. Its steps:
   1. grade any ungraded items;
-  2. get **second opinions** where they are triggered (low confidence, failed evidence check, injection flag, or hiring tests if configured);
-  3. **reconcile** in code (FR-66);
+  2. blind-solve and estimate any **live-authored items** (FR-6);
+  3. get **second opinions** where they are triggered (low confidence, failed evidence check, injection flag, or hiring tests, on by default). They are advisory (FR-66);
   4. compute scores in code;
   5. have the *Report Writer* produce the report, then verify it in code (numbers and scope);
-  6. wait at a **human gate** when review tasks are open or the report needs releasing;
+  6. apply the **review gate** (FR-66);
   7. mark the session `evaluated`.
 
-  Each step is retried. On failure the session is `failed`, and staff can re-run it.
+  Each step is retried. On failure the session is `failed`, and staff can re-run it. A review gate that times out never makes the session `failed`. For sessions on the agent runtime, every start or re-run of the evaluation goes through the session's agent.
 - **FR-31** *(changed in v0.3)* Staff with `sessions.review` can **override** any item's score. A human grade always wins. Topic and overall scores are recomputed. The narrative can be regenerated on demand.
 
 ### 4.7 The assessment report
@@ -167,7 +185,8 @@ Hiring tests default to `evaluator`; internal tests default to `candidate_full`.
   6. **Evidence** (evaluator view), for every item:
      - the answer, grade, AI feedback and confidence (and second opinions);
      - follow-ups and integrity events;
-     - the **calibration decision**: the engine's suggestion, the agent's choice, whether it was a surprise, and the reason.
+     - the **calibration decision**: the engine's suggestion, the agent's choice, the difficulty actually served, whether it was a surprise, and the reason;
+     - whether the item was live-authored, and whether it was excluded from scoring.
 
   The narrative and learning plan may only name in-scope terms (FR-48).
 - **FR-33** The taker sees the report according to the test's visibility setting.
@@ -239,7 +258,7 @@ Hiring tests default to `evaluator`; internal tests default to `candidate_full`.
   - **blind-solve**: an independent solver must reach the key;
   - an independent **difficulty estimate**: a mismatch of 2 or more levels is flagged.
 
-  Builds can be cancelled; questions already drafted are kept.
+  Builds can be cancelled; questions already drafted are kept. *(changed in v0.3.1)* Progress is stored in the database and polled by the UI. A build stays within the Workflows step limit: 2 + 3 × batches ≤ 1,000 steps, with at most 5 questions of one topic and type per batch.
 - **FR-52** **Drafts and bulk review.**
   - Drafts land in a review view, filterable by build and signal (scope, blind-solve, estimated level, nearest duplicate).
   - Staff with `questions.review` can bulk approve (including "approve all passing"), reject, edit, or accept the suggested level.
@@ -256,22 +275,36 @@ Hiring tests default to `evaluator`; internal tests default to `candidate_full`.
 - **FR-54** **Bank Steward.** It runs nightly and on demand, and proposes:
   - filling coverage gaps;
   - **relabelling** questions whose observed difficulty differs from their label;
-  - retiring over-exposed, low-discrimination or flagged questions;
+  - **rotating out** over-exposed questions for one exposure window (they return automatically) *(changed in v0.3.1)*;
+  - retiring questions that show compromise (people doing better than expected over time within a cohort), misfit, or open flags;
   - merging near-duplicates;
   - retiring or re-tagging out-of-scope questions after a scope change;
   - refreshing stale questions (as replacement drafts);
   - reviewing disputed keys.
 
   Every proposal shows its evidence. Nothing changes until staff approve; bulk approval is supported and every applied change is audited.
+
+  **Relabels** are versioned. Past sessions keep the difficulty they were served with and are not rescored automatically. Their report notes the relabel, and staff may re-evaluate a session with the current labels (audited). Coverage targets per cell are computed from the largest expected draw of any single cohort, divided by the soft cap.
 - **FR-55** **Question statistics.** The bank shows, per question:
-  - responses (n), facility, observed difficulty ± error and discrimination;
+  - responses (n), facility, observed difficulty ± error, and item fit (infit/outfit) *(changed in v0.3.1: fit replaces discrimination, which is unreliable under adaptive delivery)*;
   - exposures (all time and in the current season), distinct cohorts and the last exposure.
 
 ### 4.12 Exposure control (new in v0.3) ✅
 - **FR-56** **No repeats for a person.** The same person never sees the same bank question twice, across all their sessions.
 - **FR-57** **Soft group limits.**
-  - Within the session's cohort and team, and within a rolling **90-day** season, selection prefers the questions least exposed to that group, and avoids questions over the soft cap.
-  - A test is **never stalled** by these limits. If the bank runs short, selection widens the target. Failing that, `hybrid`/`ai_only` tests have the Question Author write a fresh in-scope item, and `bank_only` tests reuse the least-exposed question the person has not seen. Only after all that is the topic treated as exhausted.
+  - Within the session's cohort and team, and within a rolling **90-day** season, selection prefers the questions least exposed to that group. *(changed in v0.3.1)*
+  - **Search order.** Difficulty comes before exposure, in four tiers:
+    1. the exact target difficulty, under the soft cap;
+    2. ±1 within the limits, under the cap;
+    3. the exact difficulty, over the cap;
+    4. ±1, over the cap.
+  - **Cost.** Exposure counts are capped, so exposure can never outweigh difficulty.
+  - **Groups.** A session with no cohort (or no team) has a group exposure of 0 for it; missing groups are never pooled.
+  - A test is **never stalled** by these limits. After the four tiers:
+    - `hybrid` tests have the Question Author write a fresh in-scope item, so reviewed questions, even over the cap, always come before live authoring;
+    - `bank_only` tests treat the topic as exhausted;
+    - `ai_only` tests (internal only) author every item.
+  - If two sessions of the same person pick the same question at once, selection retries without it; the person never sees an error.
 - **FR-58** **Exposure tracking.** Every presentation records the question, person, cohort, team, session and time.
 
 ### 4.13 Calibrator (new in v0.3) ✅
@@ -283,51 +316,67 @@ Hiring tests default to `evaluator`; internal tests default to `candidate_full`.
   - the engine's recommendation;
   - the guardrail envelope.
 
-  It then chooses the next target and whether to go harder or easier, with a reason. Steps are bounded:
+  It then chooses the next target and whether to go harder or easier, with a reason. Steps are bounded *(changed in v0.3.1)*:
   - at most ±2 levels from the previous difficulty in that topic, within 1–5;
-  - within ±1 of the recommendation unless it is a surprise;
-  - topic, sub-topic and type balance kept within one item of the plan.
+  - within ±1 of the engine's recommended difficulty **for the chosen topic** unless it is an easier or harder surprise. The engine computes a recommended difficulty for every topic;
+  - topic, sub-topic and type balance kept within one item of the plan. A topic's share is its weight's fraction of the primary items so far. Slots left = min(question cap − asked, time left ÷ median item time). When slots left ≤ the number of unassessed topics, an unassessed topic must be chosen.
+
+  The **served question** is checked against the same step and recommendation limits, not only the agent's target, and its difficulty is logged next to the target.
+
+  The agent states its difficulty relative to the recommendation (for example "recommendation + 1") for each of two outcomes ("success" if the item scores ≥ 0.5, "struggle" otherwise). Code resolves it after grading. The branch is chosen by the primary item's score, never by a follow-up.
 - **FR-61** **Deliberate surprises.** Occasionally the Calibrator makes a bounded surprise: an easier or harder item (±1–2 from the recommendation), or a topic or type switch. This keeps the pattern from being guessed.
-  - Surprises are only possible when a seeded surprise token is granted, at the test's surprise rate.
+  - Surprises are only possible when a seeded surprise token is granted, at the test's surprise rate, from the 5th primary item on.
   - Two surprises never come in a row.
-  - Surprises are capped at 20% of items.
+  - After n primary items, at most max(1, floor(0.2·n)) surprises (none before the 5th item). *(changed in v0.3.1)*
+  - A 2-level surprise is allowed only once the topic's standard error is ≤ 0.6; otherwise surprises are 1 level.
+  - Topic and type switches keep the difficulty within ±1 of the recommendation for the new topic.
 - **FR-62** **Validation, fallback and logging.** Code validates every decision.
   - An invalid decision, an LLM error or a timeout falls back to the engine's recommendation.
-  - Every choice is logged: inputs, the engine's recommendation, the guardrails, the agent's choice, the final target, whether it was a surprise, the reason, and any fallback reason.
+  - Every choice is logged: inputs, the engine's recommendation (per topic), the guardrails, the agent's choice, the final target, the **question actually served and its difficulty**, whether it was a surprise, the reason, and any fallback reason.
   - The Calibrator never sees answer text, identity, cohort or team.
-- **FR-63** **Fair and reproducible scoring.** The engine is the only source of θ and of the 0–10 scores. Scores can be reproduced from the logged items alone. In `mock` mode the whole session path is deterministic for a given seed and given answers.
+- **FR-63** **Fair and reproducible scoring.** *(changed in v0.3.1)*
+  - The engine is the only source of θ and of the 0–10 scores.
+  - Scores can be reproduced from the logged items alone.
+  - **Determinism in `mock` mode:** for a given seed, answers, answer timestamps and bank-plus-exposure snapshot, the sequence of targets and the questions served are identical. The mock Calibrator decides synchronously, so it never times out.
+  - **Tests:** they assert the target sequence and the served questions separately, on a fixed database fixture.
+  - **Real models:** the agent's choices can differ between runs, so two people with identical answers may take different paths. Simulation gates bound the effect on scores (NFR-9).
 
 ### 4.14 Staff agents (new in v0.3) ✅
 - **FR-64** **Test Builder.** A conversational agent that collects, asking only for what is missing:
   - role and purpose;
-  - seniority (which sets the start difficulty);
+  - seniority (which sets the start difficulty used for routing only);
   - topics, weights and scope;
   - duration;
   - question types;
   - follow-ups;
   - report visibility;
-  - cohort;
-  - source mode.
+  - cohort (required for hiring);
+  - source mode (default by purpose: `bank_only` for hiring, `hybrid` for internal).
 
   It creates a **draft** test and can offer to start a bank build (which needs approval). A person reviews and publishes the test; no agent publishes.
 - **FR-65** **StaffCopilot and approvals.**
   - The conversational staff agents (Test Builder, Question Author, Copilot) stream over **AG-UI**.
   - They run with the signed-in user's permissions.
   - They may read and create drafts on their own. Every other change (activation, builds, overrides, catalog changes, proposals) appears as an **approval card** that the user must accept.
-- **FR-66** **Review gates.** Grades come in a fixed order of precedence: human, then reconciled, then primary AI, then auto.
-  - If two AI grades differ by more than 0.2, a review task is opened. Within 0.2, they are averaged.
-  - Hiring reports can be held until a reviewer resolves the open tasks and releases the report.
-- **FR-67** **Agent runtime rollout.** A flag `AGENT_RUNTIME` (`off` | `shadow` | `on`), with a per-test override, chooses between the classic path and the agent runtime. `shadow` runs the Calibrator and logs its decisions without using them. A session keeps the runtime it started with.
+- **FR-66** **Review gates.** *(changed in v0.3.1)* Grades come in a fixed order of precedence: human, then primary AI, then auto.
+  - **Second opinions** are advisory and never change a score. If the two AI grades differ by more than 0.2, a review task is opened.
+  - Review tasks are also opened for injection flags, failed evidence checks and live-authored items.
+  - **Held tests** (`hold for review`, default on for hiring): while tasks are open, the report is not released to anyone but evaluators. A reviewer resolves the tasks and releases it.
+  - **Tests that are not held:** the report is released with the primary grades, marked "pending review", and recomputed when tasks are resolved.
+  - **Timeout:** if a held report is not reviewed within 7 days, it is released with the primary grades and marked "released without review"; the tasks stay open. The session is never marked failed for this.
+- **FR-67** **Agent runtime rollout.** *(changed in v0.3.1)* A flag `AGENT_RUNTIME` (`off` | `shadow` | `on`), with a per-test override, chooses the runtime.
+  - At start, the session's runtime is recorded once as `classic`, `shadow` or `agent`, and never changes.
+  - `shadow` sessions run on the agent runtime, but always serve the engine's recommendation. The Calibrator's decisions are validated and logged, marked as shadow.
 - **FR-68** **Agent run log.** Every LLM call records its role, model, prompt version, tokens, latency and outcome, with no personal data. Staff can see cost per session and per build.
 
 ## 5. Adaptive engine *(changed in v0.3)*
 
 The engine is deterministic code. It computes the recommendation, the guardrails and θ. The Calibrator agent chooses within the guardrails. Exposure control and the scope filter then pick the concrete question.
 
-### 5.1 Engine recommendation (the v0.2 selection, unchanged)
+### 5.1 Engine recommendation (the v0.2 selection, extended)
 1. **Topic:** the topic with the lowest `(items asked + 1) / weight`.
 2. **Sub-topic:** the allowed sub-topic of that topic with the fewest items (seeded random tie-break).
-3. **Difficulty:** the start difficulty for a topic's first item; afterwards `round(θ + 0.3)`, clamped to 1–5 (slightly above the estimate, to find the ceiling).
+3. **Difficulty:** the engine computes a recommended difficulty **for every topic** *(changed in v0.3.1)*. It is the start difficulty for a topic with no items, and `round(θ_t + 0.3)` afterwards, clamped to 1–5 (slightly above the estimate, to find the ceiling). Its own target uses the value for its chosen topic.
 4. **Type:** the allowed type with the lowest `uses / type weight` (weights: mcq_single 3, text 3, mcq_multi 2, coding 1.5, matching 1, ordering 1). Coding is skipped if fewer than 8 minutes remain.
 
 The **first item** of a session is random instead (FR-59):
@@ -337,36 +386,54 @@ The **first item** of a session is random instead (FR-59):
 - difficulty = start + δ, with δ ∈ {−1, 0, +1} at probabilities {0.25, 0.5, 0.25}, clamped.
 
 ### 5.2 Calibrator and guardrails
-- **When it runs:** while the person answers item *n*, the Calibrator prepares two branches, for "success" (score ≥ 0.5) and "struggle" (below 0.5). This keeps auto-graded steps under 1 s.
-- **Branch choice:** code picks the branch from the actual score and validates it against the guardrails, computed from the true state:
-  - **G1 – topic:** in the plan and not exhausted; at most one item ahead of its weighted share; unassessed topics are forced when slots run short.
+- **When it runs:** while the person answers item *n*, the Calibrator prepares two branches, for "success" (score ≥ 0.5) and "struggle" (below 0.5). This keeps auto-graded steps under 1 s. Each branch gives its difficulty relative to the post-answer recommendation for its chosen topic, and code resolves it after grading. The agent also receives the recommendation and the legal range for scores 0, 0.5 and 1.
+- **Definitions** (n = primary items including the one being chosen):
+  - share of topic t = weight_t / Σ weights × n;
+  - type rotation target = type weight / Σ allowed type weights × n;
+  - slots left = min(question cap − asked, floor(time left / median item time));
+  - surprise cap = 0 before the 5th item, then max(1, floor(0.2·n)).
+- **Branch choice:** code picks the branch from the primary item's score and validates it against the guardrails, computed from the true state:
+  - **G1 – topic:** in the plan and not exhausted; at most one item ahead of its share; unassessed topics are forced when slots left ≤ the number of unassessed topics.
   - **G2 – sub-topic:** allowed, and at most one more than the topic's least-covered sub-topic.
   - **G3 – type:** allowed; coding needs at least 8 minutes; at most one more than its rotation target.
-  - **G4 – difficulty step:** an integer from 1 to 5, within ±2 of the previous difficulty in that topic.
-  - **G5 – distance from the recommendation:** within ±1 without a surprise; −2 to −1 for an `easier` surprise; +1 to +2 for a `harder` surprise.
-  - **G6 – surprise budget:** a seeded token is granted with probability `surprise_rate` after the second item; no surprise directly after a surprise; at most 20% of items.
-  - **G7 – supply:** in-scope questions the person has not seen exist at d ± 1, or the source mode allows authoring.
-- **Fallback:** a branch that fails any guardrail, is late (more than 300 ms after an auto-grade, or more than 500 ms after an AI grade), or errors is replaced by the engine recommendation. The reason is logged.
-- **Mock mode:** the mock Calibrator returns the recommendation, plus a seeded surprise when a token is granted.
+  - **G4 – difficulty step:** an integer from 1 to 5, within ±2 of the previous served difficulty in that topic (or the start difficulty).
+  - **G5 – distance from the chosen topic's recommendation:**
+    - within ±1 without a surprise, and for topic and type switches;
+    - −2 to −1 for an `easier` surprise, and +1 to +2 for a `harder` surprise;
+    - a 2-level step only when that topic's SE ≤ 0.6.
+  - **G6 – surprise budget:** a seeded token is granted with probability `surprise_rate` from the 5th item; no surprise directly after a surprise; at most the surprise cap; switches must actually change the topic or type.
+  - **G7 – supply:** in-scope questions the person has not seen exist within the served envelope, or the source mode allows authoring.
+- **Served item:** G4 and G5 are checked again on the question actually served (§5.4).
+- **Fallback:** a branch that fails any guardrail, is late (more than 300 ms after an auto-grade, or more than 500 ms after an AI grade, real providers only), or errors is replaced by the engine recommendation. The reason is logged.
+- **Mock mode:** the mock Calibrator decides synchronously and returns the recommendation, plus a seeded surprise when a token is granted.
 
 ### 5.3 Ability estimate (unchanged)
 - **Model:** partial-credit Rasch, `P(correct | θ, d) = 1 / (1 + e^(−1.5(θ − d)))`.
-- **Estimate:** θ per topic is the maximum a-posteriori estimate over a grid 0.5–5.5 (step 0.01), with a normal prior centred on the start difficulty (σ = 1.25).
-- **Likelihood:** each item with score s ∈ [0, 1] adds `w·[s·ln P + (1 − s)·ln(1 − P)]` (w = 1, follow-ups 0.5).
+- **Estimate:** θ per topic is the maximum a-posteriori estimate over a grid 0.5–5.5 (step 0.01). *(changed in v0.3.1, scoring version 2)* The prior is fixed for every test: normal, centred on 3, σ = 1.25. Version 1 sessions keep a prior centred on the start difficulty.
+- **Likelihood:** each item with score s ∈ [0, 1] adds `w·[s·ln P + (1 − s)·ln(1 − P)]`. w = 1 for primary items. Follow-ups have w = 0 in version 2 (0.5 in version 1). An item excluded by review has w = 0.
 - **Standard error:** `1 / sqrt(Σ w·1.5²·P(1 − P) + 1/σ²)`.
-- **Stateless:** the estimate is recomputed from the stored items on every step. Surprise items are scored by the same rule; they change only how much information an item adds.
+- **Stateless:** the estimate is recomputed from the stored items on every step.
+- **Effect of surprises and off-target items:** adaptive selection does not bias the likelihood, because each item's difficulty is in it. But an item far from the person's level carries less information: about 60% of an on-target item at one level away, and about 18% at two. With a MAP estimate, less information means slightly more pull toward the prior mean and a larger SE. This is why 2-level surprises wait until SE ≤ 0.6, why served items stay inside the guardrails, why SE is reported, and why the simulation gate checks bias per ability band (NFR-9).
 
 ### 5.4 Exposure control and question pick
-1. **Candidates:** active questions that are in scope, unseen by the person, in the target topic, with |d − target| ≤ 1.
-2. **Pick:** the lowest-cost candidate:
+*(changed in v0.3.1)*
+1. **Candidates:** active questions that are:
+   - in scope and unseen by the person;
+   - not resting;
+   - in the target topic and of the target type;
+   - in the target or a sibling sub-topic;
+   - with a difficulty d' such that |d' − target| ≤ 1, |d' − previous difficulty in the topic| ≤ 2, and G5 holds for the target's surprise kind.
+
+   No wider search is made, so every served item satisfies the guardrails.
+2. **Tiers:** (1) exact difficulty under the cap; (2) other allowed difficulty under the cap; (3) exact difficulty over the cap; (4) other allowed difficulty over the cap. "Under the cap" means the cohort and team exposures in the window are both below the soft cap.
+3. **Pick within a tier:** the lowest cost, with capped exposure terms:
 
    ```
-   cost = 2·|Δd| + 0.5·[type≠] + 0.5·[subtopic≠] + E_cohort + E_team + 0.1·E_all
-        + 3·[over soft cap] + 0.3·seeded jitter
+   cost = 0.5·[subtopic≠] + min(E_cohort, cap)/cap + min(E_team, cap)/cap + 0.2·min(E_all/40, 1) + 0.3·seeded jitter
    ```
 
-   E counts exposures in the 90-day window.
-3. **Fallback order:** widen to d ± 2 and sibling sub-topics; then author a fresh item (`hybrid`/`ai_only`); then the least-exposed unseen item over the cap (`bank_only`); then mark the topic exhausted.
+   E counts exposures in the 90-day window. A missing cohort or team counts as 0.
+4. **After the tiers:** `hybrid` authors a fresh item; `bank_only` marks the topic exhausted; `ai_only` (internal only) authors every item and marks the topic exhausted if authoring fails.
 
 ## 6. AI agents and the model adapter ✅ *(changed in v0.3)*
 
@@ -375,8 +442,8 @@ The **first item** of a session is random instead (FR-59):
 | **Conductor** (code, SessionAgent Durable Object) | Runs the session: timing, follow-up budget, ending | Deterministic |
 | **Calibrator** | Chooses the next target and surprises (§5.2) | Validated by code; engine fallback |
 | **Grader** + **Interviewer** | Criterion verdicts with evidence; one follow-up | Code computes the score; follow-ups are scope-checked |
-| **Second-opinion Grader** | Independent re-grade | Never changes a score alone |
-| **Question Author** | Clarifies, then drafts in bulk or live | Drafts need approval; live items are flagged |
+| **Second-opinion Grader** | Independent re-grade | Advisory: never changes a score; a gap > 0.2 opens a review task |
+| **Question Author** | Clarifies, then drafts in bulk or live | Drafts need approval; live items are served only to that person and reviewed before reuse |
 | **Scope Judge** | Rejects out-of-scope drafts and follow-ups | Gate; admin override with a reason |
 | **Blind Solver / Difficulty Estimator** | Signals for review | Advisory |
 | **Report Writer** | Narrative and learning plan | Prose only; verified by code |
@@ -401,23 +468,24 @@ The **first item** of a session is random instead (FR-59):
 | NFR-1 | *(changed)* **Cloudflare-only runtime**: Workers (API and the React SPA as static assets), D1, Durable Objects (Agents SDK), Workers AI, AI Gateway, Workflows, Cron Triggers. |
 | NFR-2 | *(changed)* **Security**: staff use Better Auth sessions plus permission checks; `ADMIN_API_KEY` is break-glass only. Session endpoints are scoped by an unguessable token (only its SHA-256 is stored), and a SessionAgent is addressed by session id, never by token. Zod validation on all input; parameterised SQL only. Answer keys never leave the server, and a contract test checks every outbound candidate frame. |
 | NFR-3 | **Privacy**: test-taker identity (name, email) is never sent to an LLM. The Calibrator also never receives cohort, team or answer text. With `workers-ai`, data stays on Cloudflare. |
-| NFR-4 | *(changed)* **Responsiveness**: an auto-graded answer returns the next question in under 1 s (the Calibrator decision is prepared ahead). AI-graded or generated steps target under 15 s, with a visible "evaluating" state. Calibrator waits are capped at 300 ms (auto-graded) and 500 ms (after an AI grade). |
+| NFR-4 | *(changed)* **Responsiveness**: an auto-graded answer returns the next question in under 1 s (the Calibrator decision is prepared ahead). AI-graded or generated steps target under 15 s, with a visible "evaluating" state. This includes a follow-up's scope judge (3 s budget). Calibrator waits are capped at 300 ms (auto-graded) and 500 ms (after an AI grade). |
 | NFR-5 | **Reliability**: post-session evaluation and bank builds are durable (Workflows step retries). Expired sessions are closed by a deadline alarm, with a cron sweep as backstop. |
-| NFR-6 | **Concurrency safety**: at most one open item per session (database constraint, plus the SessionAgent serialises commands), so double submits can't skip or duplicate questions. |
+| NFR-6 | *(changed)* **Concurrency safety**: at most one open item per session, so double submits can't skip or duplicate questions. Three layers enforce it:<ul><li>an explicit per-session command lock in the SessionAgent, because a Durable Object does not serialise async calls by itself;</li><li>a persisted "grading" state, so a repeated submit returns the current status;</li><li>the database constraint and status-guarded updates as the backstop.</li></ul>A per-person unique exposure index prevents repeats across concurrent sessions, with re-selection on conflict. |
 | NFR-7 | **Testability**: automated tests run in the Workers runtime (Vitest + Miniflare) with the `mock` provider. They include seeded determinism, key-leak contract tests and the scope golden set. |
-| NFR-8 | *(changed)* **Fairness**: identical guardrails and surprise rates for every taker; scores come from code only; every decision is logged; exposure control limits question sharing within cohorts and teams; out-of-scope knowledge is never assumed. Hiring tests should use `hybrid` or `bank_only`. |
-| NFR-9 | *(new)* **Evals**: model or prompt changes for any role must pass the golden sets: scope (100% of out-of-scope cases rejected), Calibrator simulation (θ RMSE ≤ 1.1× engine-only, fallback < 10%), grader agreement (MAE ≤ 0.12, QWK ≥ 0.75), blind-solve pass ≥ 90%. |
-| NFR-10 | *(new)* **Dependencies**: agent framework packages are pinned to exact versions (`agents` 0.34.1 at the time of writing). Upgrades are gated on the eval suite. |
+| NFR-8 | *(changed)* **Fairness**: identical guardrails and surprise rates for every taker; scores come from code only; every decision is logged; exposure control limits question sharing within cohorts and teams; out-of-scope knowledge is never assumed. Hiring tests default to `bank_only` (no live authoring), require a cohort, and are held for review by default. One fixed scoring prior applies to every test. |
+| NFR-9 | *(new)* **Evals**: model or prompt changes for any role must pass the golden sets:<ul><li>**scope:** 100% of out-of-scope cases rejected, false rejects ≤ 5%;</li><li>**Calibrator simulation:**<ul><li>θ RMSE ≤ 1.1× engine-only;</li><li>bias per ability band within 0.1 of engine-only;</li><li>zero accepted guardrail violations on targets and served items;</li><li>served difficulty equal to the target for ≥ 90% of items;</li><li>fallback < 10%;</li><li>a direction predictor (up after a correct answer, down after a wrong one) right < 70% of the time on agent decisions;</li></ul></li><li>**grader agreement:** MAE ≤ 0.12, QWK ≥ 0.75;</li><li>**blind-solve:** pass ≥ 90%.</li></ul> |
+| NFR-10 | *(new)* **Dependencies**: agent framework packages are pinned to exact versions (`agents` 0.34.1, `@ag-ui/cloudflare-agents` 0.1.0, `ai` 7.0.177, `@ag-ui/client` 1.0.5 at the time of writing). A package must be at least 14 days old, except `agents`, which follows the owner's choice of the current SDK. Upgrades are gated on the eval suite. |
 
 ## 8. Architecture *(changed in v0.3)*
 
 See [ARCHITECTURE.md](ARCHITECTURE.md).
 - **Candidate requests:** they reach a per-session `SessionAgent` Durable Object (Conductor plus Calibrator, Grader and Interviewer panel).
 - **Staff:** they talk to a per-thread `StaffAgent` over AG-UI.
-- **Long jobs** run as Workflows: `EvaluationWorkflow`, `BankBuildWorkflow` and `BankMaintenanceWorkflow`.
+- **Long jobs** run as Workflows: `AgentEvaluationWorkflow` (with the classic `EvaluationWorkflow` kept for classic sessions), `BankBuildWorkflow`, `ScopeRecheckWorkflow` and `BankMaintenanceWorkflow`. Build progress is stored in D1 and polled by the UI.
+- **Agents are reached only through the authenticated Hono routes**, never through the SDK's default routes.
 - **D1** stays the system of record.
 
-Session state machine: `invited → in_progress → completed → evaluating → evaluated`, side exits `revoked`, `expired`, `failed` (re-runnable). `evaluating` may wait at a human gate.
+Session state machine: `invited → in_progress → completed → evaluating → evaluated`, side exits `revoked`, `expired`, `failed` (re-runnable). `evaluating` may wait at a human gate. A report's release state is `held`, `released` or `released_unreviewed` (FR-66).
 
 ## 9. API overview *(changed in v0.3)*
 
@@ -459,9 +527,10 @@ The phases start after the accounts and React work lands. The mock path and all 
 2. Is a minimum number of questions per topic needed for the score to count (e.g. ≥ 3)? v1 reports the standard error instead.
 3. Retention period for answers, reports, decision logs and agent conversation history (proposed: agent threads 180 days after last activity).
 4. In `bank_only` tests, may the per-person no-repeat rule ever be relaxed (e.g. a retake after 12 months)? Default: no.
-5. Should hiring tests allow live question authoring, or only reviewed bank questions? Recommended: off for hiring.
+5. *(Resolved in v0.3.1.)* Hiring tests default to `bank_only`; `hybrid` is allowed with a warning; `ai_only` is not allowed for hiring. Live items are reviewed before anyone else sees them (FR-6).
 6. Should the Calibrator's reason be visible to test takers in full reports? Recommended: evaluator-only.
 7. Who curates the scope vocabulary, and should Vasista ship a seed list per ecosystem?
 8. May a test widen a topic's scope (with a warning) instead of requiring a topic edit?
 9. Should second opinions run on every hiring test, and on which model family?
-10. Minimum package age before adoption (e.g. 14 days), and how it applies to fast-moving `agents` and AG-UI releases.
+10. *(Resolved in v0.3.1.)* Packages must be 14 days old, except `agents` (owner decision); `@ag-ui/cloudflare-agents` 0.2.0 is re-evaluated at Phase 4 (NFR-10).
+11. Should the fixed scoring prior be revisited per topic once enough data exists?
