@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { MoreHorizontal, Plus, Sparkles } from "lucide-react";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { Bot, MoreHorizontal, Plus, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -40,6 +40,7 @@ function QuestionsPage() {
 }
 
 function Bank() {
+  const { me } = Route.useRouteContext();
   const filters = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const topics = useQuery(topicsQuery);
@@ -81,6 +82,13 @@ function Bank() {
         actions={
           !noTopics && (
             <>
+              {can(me, "agents.use") && (
+                <Button variant="outline" asChild>
+                  <Link to="/admin/agents" search={{ mode: "question_author" }}>
+                    <Bot aria-hidden /> Ask the assistant
+                  </Link>
+                </Button>
+              )}
               <Button variant="outline" onClick={() => setDialog({ kind: "generate" })} disabled={!topics.isSuccess}>
                 <Sparkles aria-hidden /> Generate with AI
               </Button>
