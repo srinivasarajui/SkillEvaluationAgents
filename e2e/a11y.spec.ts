@@ -45,6 +45,13 @@ test("every staff page and My tests", async ({ page, browser, baseURL }) => {
     ["/admin/people", "Test takers"],
     ["/admin/users", "Users"],
     ["/admin/roles", "Roles"],
+    ["/admin/bank", "Bank builds"],
+    ["/admin/bank?tab=drafts", "Bank builds"],
+    ["/admin/bank?tab=coverage", "Bank builds"],
+    ["/admin/bank?tab=steward", "Bank builds"],
+    ["/admin/groups", "Cohorts and teams"],
+    ["/admin/agents", "Assistants"],
+    ["/admin/agents?mode=question_author", "Assistants"],
   ] as const) {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();

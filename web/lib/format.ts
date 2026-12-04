@@ -142,3 +142,9 @@ export function spokenDuration(totalSeconds: number): string {
   if (sec || !m) parts.push(`${sec} second${sec === 1 ? "" : "s"}`);
   return parts.join(" ");
 }
+
+/** The test's surprise rate for staff: "Up to 15% of questions", or "None" when surprises are off. */
+export function surpriseLabel(rate: number | null | undefined): string {
+  const r = rate ?? 0.15;
+  return r > 0 ? `Up to ${Math.round(r * 100)}% of questions` : "None";
+}

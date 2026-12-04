@@ -9,7 +9,15 @@ You choose the technologies, topics and sub-topics. The agents run a timed, adap
 
 Each person gets a **0–10 score per topic and overall**, plus a **detailed assessment report**.
 
-The full requirements are in [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md).
+The full requirements are in [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md). To try this build step by step (seeded users, the fake-AI answer table, every feature with expected results), follow [`docs/LOCAL_TESTING.md`](docs/LOCAL_TESTING.md).
+
+**In this build:**
+- **Staff assistants** (Cloudflare Agents SDK): the **Test Builder** collects the details and creates a *draft* test; the **Question Author** asks a few clarifying questions and starts a bank build. Every write needs the person's approval.
+- **Bank builds** over several difficulty levels in one run (Workflows), bulk review of drafts, a coverage matrix, and a **Bank Steward** that proposes relabels, retirements, merges and gap fills for staff to approve.
+- **Scope chips** per topic, sub-topic and test (technologies with versions, concepts, exclusions), enforced in generation, selection, grading and reports.
+- **Adaptivity:** a random first question, then harder or easier within guardrails, occasional surprises, every choice logged. **Exposure control:** a person never sees a question twice; cohorts and teams spread questions over 90 days.
+- **Ending:** *End test* gives no score; walking away until time runs out gives a score for staff only.
+- **Proctoring** per test or per person: Off, Browser (tab, window, full screen, clipboard, second tab or device) or Camera (on-device face count, consented snapshots in R2, deleted after 90 days). It never blocks and never changes the score; staff see an integrity summary and timeline.
 
 ## How it works
 
@@ -57,6 +65,10 @@ Accounts are **invite-only**. Nobody can sign themselves up, by password or by S
 | `invitations.manage` | inviting test takers, revoking, giving them accounts |
 | `sessions.view` / `sessions.review` | reading results / overriding scores and re-evaluating |
 | `users.manage` / `roles.manage` | staff users / roles |
+| `questions.review` | approving or rejecting draft questions and Bank Steward proposals |
+| `agents.use` | the Test Builder and Question Author assistants (each also needs `tests.manage` / `questions.manage`) |
+| `cohorts.manage` | cohorts and teams |
+| `proctoring.view` | integrity summaries, timelines and snapshots |
 
 - The built-in **Admin** role has every permission and can't be edited or deleted.
 - Users can hold several roles. Nobody can grant a permission they don't hold themselves.
@@ -104,6 +116,7 @@ Every agent calls one interface (`src/llm/`). The model is set per agent as `pro
 |----------|---------|---------|
 | `LLM_DEFAULT` | all agents | `workers-ai:@cf/openai/gpt-oss-120b` |
 | `LLM_GENERATOR` / `LLM_GRADER` / `LLM_REPORTER` | one agent | falls back to `LLM_DEFAULT` |
+| `LLM_CALIBRATOR` / `LLM_SCOPE_JUDGE` / `LLM_STEWARD` / `LLM_STAFF` | the Calibrator, Scope Judge, Bank Steward, staff assistants | falls back to `LLM_DEFAULT` |
 
 | Provider | Description |
 |----------|-------------|
@@ -205,7 +218,8 @@ npm run test:e2e
 
 This starts `vite dev` in offline E2E mode on port 8791 with a fresh, seeded database in `.wrangler/e2e`, then:
 - Smoke: the seeded admin signs in, creates and publishes a test, invites a link-only candidate; the candidate takes it in a second browser context; the admin opens the evaluated result.
-- WCAG 2.2 AA checks (axe) on `/login`, `/take`, `/admin` (light and dark), every staff page, `/me`, and the test pages during the smoke run; plus a phone-width layout check.
+- Owner journeys (`e2e/journeys.spec.ts`): Test Builder draft with scope chips and proctoring; Question Author multi-level build, bulk approval and coverage; consent, adaptive difficulty and End test with no score; walked-away time-up; retakes without repeats; integrity events after tab switches; a reviewer kept out of the bank, assistants and proctoring.
+- WCAG 2.2 AA checks (axe) on `/login`, `/take`, `/admin` (light and dark), every staff page (including Bank builds, Cohorts and teams and the Assistants), `/me`, and the pages visited in the journeys; plus a phone-width layout check.
 
 It uses the installed Google Chrome. To use Playwright's Chromium instead: `npx playwright install chromium`, then `PW_CHANNEL=chromium npm run test:e2e`.
 

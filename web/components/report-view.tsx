@@ -44,7 +44,9 @@ export interface ReportData {
  * Scores and the written report. `audience` changes the wording for the person who took the test
  * (and the level of detail follows what the server returned for the test's report visibility).
  */
-export function ReportView({ data, audience, purpose, headingLevel = 2 }: { data: ReportData; audience: "taker" | "staff"; purpose?: string; headingLevel?: 2 | 3 }) {
+export function ReportView({
+  data, audience, purpose, headingLevel = 2, unscored = false,
+}: { data: ReportData; audience: "taker" | "staff"; purpose?: string; headingLevel?: 2 | 3; unscored?: boolean }) {
   const H = headingLevel === 2 ? "h2" : "h3";
   const Sub = headingLevel === 2 ? "h3" : "h4";
   const topicScores = data.topic_scores as TopicScore[];
@@ -57,12 +59,16 @@ export function ReportView({ data, audience, purpose, headingLevel = 2 }: { data
         <H id="overall-heading" className="text-lg font-semibold">
           {audience === "taker" ? "Your results" : "Scores"}
         </H>
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <span className="text-4xl font-semibold tabular-nums">{formatScore(data.overall_score)}</span>
-          <span className="text-muted-foreground">/ 10 overall</span>
-          {data.overall_level && <span className="font-medium">{data.overall_level}</span>}
-        </div>
-        {topicScores.length > 0 && (
+        {unscored ? (
+          <p className="text-muted-foreground">No score. The test was ended early, so no score or level is given.</p>
+        ) : (
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span className="text-4xl font-semibold tabular-nums">{formatScore(data.overall_score)}</span>
+            <span className="text-muted-foreground">/ 10 overall</span>
+            {data.overall_level && <span className="font-medium">{data.overall_level}</span>}
+          </div>
+        )}
+        {!unscored && topicScores.length > 0 && (
           <div className="grid gap-4 sm:grid-cols-2">
             {topicScores.map((t) => (
               <ScoreBar

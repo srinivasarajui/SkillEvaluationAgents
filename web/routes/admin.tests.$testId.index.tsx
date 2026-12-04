@@ -17,10 +17,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { LEVEL_LABELS, type ProctoringLevel } from "@/features/proctoring/labels";
 import { TestScopePanel } from "@/features/scope/test-scope-panel";
 import { InviteForm } from "@/features/tests/invite-form";
 import { api, errorMessage, unwrap } from "@/lib/api";
-import { formatDate, formatScore, PURPOSE_LABELS, RECOMMENDATION_LABELS, SOURCE_MODE_LABELS, TYPE_LABELS, VISIBILITY_LABELS } from "@/lib/format";
+import { formatDate, formatScore, PURPOSE_LABELS, RECOMMENDATION_LABELS, SOURCE_MODE_LABELS, surpriseLabel, TYPE_LABELS, VISIBILITY_LABELS } from "@/lib/format";
 import { can } from "@/lib/permissions";
 import { testQuery, testSessionsQuery } from "@/lib/queries";
 
@@ -158,6 +159,8 @@ function TestPage() {
               <Meta label="Starting difficulty">{t.start_difficulty} of 5</Meta>
               <Meta label="Follow-ups">{t.followups_enabled ? `Up to ${t.max_followups} per question` : "None"}</Meta>
               <Meta label="Report for the person">{VISIBILITY_LABELS[t.report_visibility]}</Meta>
+              <Meta label="Proctoring">{LEVEL_LABELS[(t.proctoring_level ?? "off") as ProctoringLevel] ?? t.proctoring_level}</Meta>
+              <Meta label="Surprise questions">{surpriseLabel(t.surprise_rate)}</Meta>
             </dl>
           </CardContent>
         </Card>

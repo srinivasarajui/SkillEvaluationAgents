@@ -143,6 +143,24 @@ describe("event ingest", () => {
     expect((await req(P("x".repeat(30), "/events"), { body: { events: [{ type: "paste" }] } })).status).toBe(404);
   });
 
+  it("keeps signals the page sends just after the end, if they happened before it", async () => {
+    const ids = await live("browser");
+    const before = new Date(Date.now() - 5_000).toISOString();
+    await taker.post(ids.token, "/finish");
+    const later = new Date(Date.now() + 5_000).toISOString();
+    // The page flushes its queue as it closes: the tab switch from before the end is kept, the later one is not.
+    const r = await req(P(ids.token, "/events"), { body: { events: [{ type: "tab_hidden", at: before, duration_ms: 3_000 }, { type: "paste", at: later }] } });
+    expect(r.status).toBe(200);
+    expect(r.json).toEqual({ recorded: 1 });
+    expect((await events(ids.sessionId)).map((e) => e.type)).toContain("tab_hidden");
+    expect((await events(ids.sessionId)).map((e) => e.type)).not.toContain("paste");
+    // Only signals from after the end: refused.
+    expect((await req(P(ids.token, "/events"), { body: { events: [{ type: "copy", at: later }] } })).status).toBe(409);
+    // After the grace period nothing more is taken.
+    await env.DB.prepare("UPDATE sessions SET ended_at = ? WHERE id = ?").bind(new Date(Date.now() - 60_000).toISOString(), ids.sessionId).run();
+    expect((await req(P(ids.token, "/events"), { body: { events: [{ type: "copy", at: new Date(Date.now() - 90_000).toISOString() }] } })).status).toBe(409);
+  });
+
   it("never ends the test or changes its state", async () => {
     const { token, sessionId } = await live("camera");
     await req(P(token, "/events"), { body: { events: Array.from({ length: 20 }, () => ({ type: "multiple_faces" })) } });

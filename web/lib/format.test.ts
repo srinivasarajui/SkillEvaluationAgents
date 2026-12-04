@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatClock, formatPercent, formatRelative, formatScore, spokenDuration, statusInfo } from "./format";
+import { formatClock, formatPercent, formatRelative, formatScore, spokenDuration, statusInfo, surpriseLabel } from "./format";
 import { safeRedirect } from "./guards";
 
 describe("formatting", () => {
@@ -41,5 +41,14 @@ describe("safeRedirect", () => {
     expect(safeRedirect("/\\evil.example")).toBeUndefined();
     expect(safeRedirect("https://evil.example")).toBeUndefined();
     expect(safeRedirect(42)).toBeUndefined();
+  });
+});
+
+describe("surpriseLabel", () => {
+  it("shows the rate as a share of questions, and None when off", () => {
+    expect(surpriseLabel(0.15)).toBe("Up to 15% of questions");
+    expect(surpriseLabel(0.2)).toBe("Up to 20% of questions");
+    expect(surpriseLabel(0)).toBe("None");
+    expect(surpriseLabel(null)).toBe("Up to 15% of questions");
   });
 });

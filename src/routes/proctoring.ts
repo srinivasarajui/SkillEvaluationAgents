@@ -41,6 +41,22 @@ async function requireLive(env: Env, s: ProctorSessionRow) {
   if (d?.deadline_at && Date.parse(d.deadline_at) + GRACE_MS < Date.now()) fail(409, "This test has ended");
 }
 
+/**
+ * Events may arrive just after the test ends: the page sends what it queued (up to FLUSH_INTERVAL_MS of
+ * signals) as it closes, which is after "End test" or the last answer has already ended the session.
+ * Accept those for a short grace period, keeping only events from before the end. Returns the end time
+ * when the session has ended (null while it is live).
+ */
+async function requireLiveOrJustEnded(env: Env, s: ProctorSessionRow): Promise<string | null> {
+  if (s.status === "in_progress") {
+    await requireLive(env, s);
+    return null;
+  }
+  const d = await env.DB.prepare("SELECT ended_at FROM sessions WHERE id = ?").bind(s.id).first<{ ended_at: string | null }>();
+  if (!d?.ended_at || Date.parse(d.ended_at) + GRACE_MS < Date.now()) fail(409, "This test is not in progress");
+  return d.ended_at;
+}
+
 const leaseId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/, "Invalid lease id");
 
 const consentBody = z.object({
@@ -167,18 +183,25 @@ export const proctoring = new Hono<AppEnv>()
   /** Batched browser signals (sent with keepalive). Validated and rate limited; the server sets severities. */
   .post("/session/:token/events", json(eventsBody), async (c) => {
     const s = await byToken(c.env, c.req.param("token"));
-    await requireLive(c.env, s);
+    const endedAt = await requireLiveOrJustEnded(c.env, s);
     const level = effectiveLevel(s);
     if (level === "off") return c.json({ recorded: 0 });
     const input = c.req.valid("json");
     const cameraOnly = new Set(["no_face", "multiple_faces", "camera_lost", "camera_off", "camera_unavailable", "face_checks_off", "monitor_unavailable"]);
-    const wanted = input.events.filter((e) => level === "camera" || !cameraOnly.has(e.type));
+    const beforeEnd = (e: { at?: string }) => !endedAt || (!!e.at && Date.parse(e.at) <= Date.parse(endedAt));
+    const wanted = input.events.filter((e) => (level === "camera" || !cameraOnly.has(e.type)) && beforeEnd(e));
     const allowed = await eventAllowance(c.env.DB, s.id, wanted.length);
     const events = wanted.slice(0, allowed);
+    if (endedAt && !events.length) fail(409, "This test has ended");
     await recordEvents(c.env, s.id, events.map((e) => ({ ...e, detail: e.detail ?? {} })));
     // Browser signals show the person is still at the test (walk-away rule); idle and camera notices do not.
     if (events.some((e) => !PASSIVE_EVENTS.has(e.type))) {
       await c.env.DB.prepare("UPDATE sessions SET last_activity_at = ? WHERE id = ? AND status = 'in_progress'").bind(nowIso(), s.id).run();
+    }
+    if (endedAt) {
+      // After the end only signals from before it count; there is no lease or client left to check.
+      await refreshSummary(c.env, s);
+      return c.json({ recorded: events.length });
     }
     const lease = input.lease_id ? await touchLease(c.env, s, input.lease_id) : null;
     const changed = await checkClientChange(c.env, s, c.req.raw);

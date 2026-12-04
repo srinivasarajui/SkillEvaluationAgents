@@ -136,7 +136,7 @@ function SessionPage() {
         {person && !person.has_account && can(me, "invitations.manage") && <AccountCard personId={person.id} name={person.name} email={person.email} sessionId={sessionId} />}
         <Card>
           <CardContent>
-            <ReportView data={d as unknown as ReportData} audience="staff" purpose={d.test.purpose} />
+            <ReportView data={d as unknown as ReportData} audience="staff" purpose={d.test.purpose} unscored={s.end_kind === "ended_early"} />
           </CardContent>
         </Card>
         <Evidence items={d.items} canReview={canReview && reEvaluable} sessionId={sessionId} />

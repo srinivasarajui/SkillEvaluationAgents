@@ -29,8 +29,11 @@ test("the Test Builder drafts a test after the admin approves", async ({ page })
   await expect(card).toContainText(`Title: ${title}`);
   await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
   await expectAccessible(page, "/admin/agents (approval card)");
+  // The conversation keeps earlier drafts (and their links): open the one this approval creates.
+  const links = page.getByRole("link", { name: "Open the draft test" });
+  const before = await links.count();
   await card.getByRole("button", { name: "Approve" }).click();
-
-  await page.getByRole("link", { name: "Open the draft test" }).click();
+  await expect(links).toHaveCount(before + 1);
+  await links.last().click();
   await expect(page.getByRole("heading", { level: 1, name: new RegExp(title) })).toBeVisible();
 });
