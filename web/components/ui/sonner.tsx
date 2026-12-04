@@ -1,3 +1,4 @@
+import type * as React from "react";
 import { Toaster as Sonner, type ToasterProps } from "sonner";
 
 /** Toasts are announced politely to screen readers by sonner (aria-live region). */
