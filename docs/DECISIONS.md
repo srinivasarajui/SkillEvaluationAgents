@@ -4,6 +4,15 @@ Newest first. Each entry is a product decision made by the owner; docs/REQUIREME
 
 ## 2026-12-04
 
+### Online proctoring (built in)
+Owner asked for built-in online exam proctoring. The defaults below were chosen by Claude without asking, to keep the build moving; the owner can change any of them.
+- **Level per test:** *Off*, *Browser* (signals from the browser only) or *Camera* (browser signals plus webcam snapshots). Defaults: hiring tests *Browser*, internal tests *Off*. Admins can override per invitation (for example, as an accessibility accommodation).
+- **Browser signals:** the tab or window lost focus (count and duration), full screen exited, copy, paste and right-click, the test opened in a second tab or device, IP or user-agent change mid-test, and long idle periods. Signals are recorded, not blocked; full screen is requested, not forced.
+- **Camera:** taken only after explicit consent on the intro screen. Snapshots at random intervals and when a signal fires, low resolution, stored privately (R2), visible only to staff with the `proctoring.view` permission, deleted after 90 days. If the camera is refused or lost on a *Camera* test, the test continues and this is flagged.
+- **Never automatic:** proctoring never ends a test or changes a score. It produces an **integrity summary** (low / medium / high concern, with a timeline of events and snapshots) on the session for a person to review; staff can mark it reviewed with a note.
+- **Calm for the test taker:** the intro states plainly what is recorded and why. During the test there are no warnings, alarms or countdown threats; a quiet indicator shows that proctoring is on.
+- **Later:** face-presence checks, screen recording and live human proctors.
+
 ### Ending a test early, walking away, retakes
 - **Ending early ("End test" clicked before the test is complete):** no score is given. The session is recorded as *ended early*, with the question it was ended at, the time used and the answers given. No 0–10 score, level or report score is produced or shown to anyone as a result; staff see the record and the answers.
 - **Walking away (the page was closed or idle and the time ran out):** the score is computed and stored internally for staff, marked *left without finishing*, and is **not shown to the test taker**. A test taker who was still active when time ran out finishes normally (time up) and is scored as usual.
