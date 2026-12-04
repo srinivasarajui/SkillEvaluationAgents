@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { BookOpen, Bot, ClipboardList, FolderTree, KeyRound, Layers, LayoutDashboard, Menu, UserRound, Users } from "lucide-react";
+import { BookOpen, Bot, ClipboardList, FolderTree, KeyRound, Layers, LayoutDashboard, Menu, UserRound, Users, UsersRound } from "lucide-react";
 import { useState } from "react";
 import type * as React from "react";
 import { Brand } from "@/components/brand";
@@ -25,6 +25,7 @@ export const NAV: NavItem[] = [
   { to: "/admin/bank", label: "Bank builds", icon: Layers, anyOf: ["questions.manage", "questions.review"] },
   { to: "/admin/topics", label: "Topics", icon: FolderTree, anyOf: ["topics.manage", "questions.manage", "tests.manage"] },
   { to: "/admin/people", label: "Test takers", icon: UserRound, anyOf: ["invitations.manage", "sessions.view"] },
+  { to: "/admin/groups", label: "Cohorts and teams", icon: UsersRound, anyOf: ["cohorts.manage"] },
   { to: "/admin/agents", label: "Assistants", icon: Bot, anyOf: ["agents.use"] },
   { to: "/admin/users", label: "Users", icon: Users, anyOf: ["users.manage"] },
   { to: "/admin/roles", label: "Roles", icon: KeyRound, anyOf: ["roles.manage"] },

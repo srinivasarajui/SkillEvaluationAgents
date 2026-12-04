@@ -42,6 +42,25 @@ export const END_REASON_LABELS: Record<string, string> = {
   exhausted: "All questions answered",
 };
 
+/** How a session ended, for staff (sessions.end_kind). */
+export const END_KIND_LABELS: Record<string, string> = {
+  completed: "Completed",
+  ended_early: "Ended early",
+  time_up: "Time ran out",
+  left_without_finishing: "Left without finishing",
+};
+
+export const SURPRISE_LABELS: Record<string, string> = { harder: "Harder surprise", easier: "Easier surprise" };
+
+/** Exposure selection tiers on the calibration log (architecture §5.3). */
+export const TIER_LABELS: Record<string, string> = {
+  T1: "Exact level, under the cap",
+  T2: "Nearby level, under the cap",
+  T3: "Exact level, over the cap",
+  T4: "Nearby level, over the cap",
+  live: "Written during the test",
+};
+
 export const RECOMMENDATION_LABELS: Record<string, string> = {
   strong_yes: "Strong yes",
   yes: "Yes",

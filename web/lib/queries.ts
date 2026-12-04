@@ -77,3 +77,8 @@ export const peopleQuery = (q: string) =>
 
 export const mySessionsQuery = queryOptions({ queryKey: ["me", "sessions"], queryFn: () => unwrap(api.me.sessions.$get()) });
 export type MySession = InferResponseType<typeof api.me.sessions.$get, 200>["sessions"][number];
+
+export const cohortsQuery = queryOptions({ queryKey: ["cohorts"], queryFn: () => unwrap(admin.cohorts.$get()) });
+export type Cohort = InferResponseType<typeof admin.cohorts.$get, 200>["cohorts"][number];
+export const teamsQuery = queryOptions({ queryKey: ["teams"], queryFn: () => unwrap(admin.teams.$get()) });
+export type Team = InferResponseType<typeof admin.teams.$get, 200>["teams"][number];

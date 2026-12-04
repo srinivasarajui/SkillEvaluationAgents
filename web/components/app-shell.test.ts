@@ -15,6 +15,7 @@ describe("staff navigation", () => {
     expect(visibleNav(me(["questions.review"])).map((n) => n.label)).toEqual(["Bank builds"]);
     expect(visibleNav(me(["questions.manage"])).map((n) => n.label)).toEqual(["Question bank", "Bank builds", "Topics"]);
     expect(visibleNav(me(["agents.use"])).map((n) => n.label)).toEqual(["Assistants"]);
-    expect(visibleNav(me(["proctoring.view", "cohorts.manage"]))).toEqual([]);
+    expect(visibleNav(me(["proctoring.view"]))).toEqual([]);
+    expect(visibleNav(me(["cohorts.manage"])).map((n) => n.label)).toEqual(["Cohorts and teams"]);
   });
 });
