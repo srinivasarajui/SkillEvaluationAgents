@@ -4,6 +4,7 @@ import { estimateAbility, levelFor, seToScore, thetaToScore } from "../engine/ab
 import { observationsFor } from "../engine/select";
 import type { ItemRow, SessionRow, TestRow } from "../lib/types";
 import { nowIso, parseJson } from "../lib/util";
+import { reportScope } from "./scope";
 import { listItems, loadCtx, type SessionCtx } from "./session";
 
 export interface TopicResult {
@@ -123,6 +124,7 @@ export async function generateAndStoreReport(env: Env, sessionId: string): Promi
           followup: i.parent_item_id !== null,
         })),
     })),
+    scope: await reportScope(env, ctx.test),
   });
 
   await env.DB.prepare(

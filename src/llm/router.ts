@@ -20,6 +20,7 @@ const ROLE_VAR: Record<AgentRole, keyof Env> = {
   generator: "LLM_GENERATOR",
   grader: "LLM_GRADER",
   reporter: "LLM_REPORTER",
+  scope_judge: "LLM_SCOPE_JUDGE",
 };
 
 export interface ModelRef {
@@ -45,6 +46,7 @@ export function describeModels(env: Env): Record<AgentRole, string> {
     generator: resolveModel(env, "generator").spec,
     grader: resolveModel(env, "grader").spec,
     reporter: resolveModel(env, "reporter").spec,
+    scope_judge: resolveModel(env, "scope_judge").spec,
   };
 }
 

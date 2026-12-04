@@ -1,6 +1,6 @@
 import type { Env } from "../env";
 
-export type AgentRole = "generator" | "grader" | "reporter";
+export type AgentRole = "generator" | "grader" | "reporter" | "scope_judge";
 
 export interface LlmJsonRequest {
   system: string;

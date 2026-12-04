@@ -1,6 +1,5 @@
 import { Hono } from "hono";
 import type { AppEnv, Env } from "../env";
-import { generateQuestions } from "../agents/generator";
 import { principal, requirePermission, requireStaff } from "../auth/principal";
 import { describeModels } from "../llm/router";
 import { LlmError } from "../llm/types";
@@ -14,6 +13,7 @@ import {
   testCreate, testUpdate, topicCreate, topicUpdate,
 } from "../lib/validation";
 import { loadReport, recomputeAndStore } from "../services/results";
+import { checkStoredQuestion, generateInScope, questionScopeStatements, snapshotTestScope } from "../services/scope";
 import { startEvaluation } from "../services/session";
 import { access, ensureParticipantAccount, hasPendingStaffInvitation, PENDING_STAFF, type PersonRow } from "./access";
 
@@ -47,9 +47,11 @@ const requireDraft = (t: TestRow) => {
 };
 
 function presentQuestion(q: QuestionRow) {
+  const scoped = q as QuestionRow & { scope_check?: "pending" | "pass" | "fail" | "overridden"; flags_json?: string };
   return {
     id: q.id, topic_id: q.topic_id, subtopic_id: q.subtopic_id, status: q.status, source: q.source,
-    times_used: q.times_used, created_at: q.created_at, updated_at: q.updated_at, ...rowToBody(q),
+    times_used: q.times_used, created_at: q.created_at, updated_at: q.updated_at,
+    scope_check: scoped.scope_check ?? "pending", flags: parseJson<string[]>(scoped.flags_json, []), ...rowToBody(q),
   };
 }
 
@@ -286,7 +288,10 @@ const content = new Hono<AppEnv>()
        UNION SELECT 1 FROM session_items WHERE topic_id = ?1 OR subtopic_id = ?1 LIMIT 1`,
     ).bind(t.id).first();
     if (used) fail(409, "Topic has sub-topics or is used by questions, tests or sessions");
-    await c.env.DB.prepare("DELETE FROM topics WHERE id = ?").bind(t.id).run();
+    await c.env.DB.batch([
+      c.env.DB.prepare("DELETE FROM scope_items WHERE owner_kind = 'topic' AND owner_id = ?").bind(t.id),
+      c.env.DB.prepare("DELETE FROM topics WHERE id = ?").bind(t.id),
+    ]);
     return c.body(null, 204);
   })
 
@@ -318,6 +323,7 @@ const content = new Hono<AppEnv>()
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual')`,
     ).bind(id, q.topic_id, q.subtopic_id ?? null, q.type, q.difficulty, q.focus, q.prompt,
       JSON.stringify(shown), JSON.stringify(key), q.status).run();
+    await checkStoredQuestion(c.env, id, "never");
     return c.json({ question: presentQuestion(await getQuestion(c.env.DB, id)) }, 201);
   })
 
@@ -338,6 +344,7 @@ const content = new Hono<AppEnv>()
       await c.env.DB.prepare(
         `UPDATE questions SET difficulty = ?, focus = ?, prompt = ?, content_json = ?, answer_key_json = ?, status = ?, updated_at = ? WHERE id = ?`,
       ).bind(q.data.difficulty, q.data.focus, q.data.prompt, JSON.stringify(shown), JSON.stringify(key), status, nowIso(), row.id).run();
+      await checkStoredQuestion(c.env, row.id, "never");
     }
     return c.json({ question: presentQuestion(await getQuestion(c.env.DB, row.id)) });
   })
@@ -359,7 +366,8 @@ const content = new Hono<AppEnv>()
     ).bind(req.topic_id, req.type).all<{ prompt: string }>();
     let generated;
     try {
-      generated = await generateQuestions(c.env, {
+      // FR-46: every draft passes the scope check; out-of-scope items are regenerated once, then saved as flagged drafts.
+      generated = await generateInScope(c.env, {
         topic: { name: topic.name, description: topic.description },
         subtopic: sub ? { name: sub.name, description: sub.description } : null,
         type: req.type,
@@ -368,25 +376,34 @@ const content = new Hono<AppEnv>()
         focus: req.focus,
         language: req.language,
         avoid: existing.map((e) => e.prompt),
-      });
+      }, { topicId: req.topic_id, subtopicId: req.subtopic_id ?? null });
     } catch (e) {
       if (e instanceof LlmError || e instanceof Error) fail(502, e.message);
       throw e;
     }
     const ids: string[] = [];
+    const toSave = [
+      ...generated.accepted.map((q) => ({ q, flags: q.report.status === "pending" ? ["scope_unchecked"] : [] })),
+      ...generated.flagged.map((q) => ({ q, flags: ["out_of_scope"] })),
+    ];
     await c.env.DB.batch(
-      generated.map((q) => {
+      toSave.flatMap(({ q: checked, flags }) => {
+        const q = checked.body;
         const { content: shown, key } = splitBody(q);
         const id = newId("q");
         ids.push(id);
-        return c.env.DB.prepare(
-          `INSERT INTO questions (id, topic_id, subtopic_id, type, difficulty, focus, prompt, content_json, answer_key_json, status, source)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 'ai')`,
-        ).bind(id, req.topic_id, req.subtopic_id ?? null, q.type, q.difficulty, q.focus, q.prompt, JSON.stringify(shown), JSON.stringify(key));
+        return [
+          c.env.DB.prepare(
+            `INSERT INTO questions (id, topic_id, subtopic_id, type, difficulty, focus, prompt, content_json, answer_key_json, status, source)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', 'ai')`,
+          ).bind(id, req.topic_id, req.subtopic_id ?? null, q.type, q.difficulty, q.focus, q.prompt, JSON.stringify(shown), JSON.stringify(key)),
+          ...questionScopeStatements(c.env.DB, id, checked, generated.version, flags),
+        ];
       }),
     );
-    const { results } = await c.env.DB.prepare(`SELECT * FROM questions WHERE id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all<QuestionRow>();
-    return c.json({ questions: results.map(presentQuestion) }, 201);
+    const { results } = await c.env.DB.prepare(`SELECT * FROM questions WHERE id IN (SELECT value FROM json_each(?)) ORDER BY created_at`)
+      .bind(JSON.stringify(ids)).all<QuestionRow>();
+    return c.json({ questions: results.map(presentQuestion), rejected: generated.rejected }, 201);
   })
 
   // ---- Tests (FR-9..11) ---------------------------------------------------------------------------
@@ -456,6 +473,7 @@ const content = new Hono<AppEnv>()
       const empty = results.filter((r) => r.n === 0).map((r) => r.name);
       if (empty.length) fail(409, `Bank-only test needs active bank questions for every topic (missing: ${empty.join(", ")})`);
     }
+    await snapshotTestScope(c.env.DB, t.id); // FR-43: the effective scope is frozen at publish
     await c.env.DB.prepare("UPDATE tests SET status = 'published', updated_at = ? WHERE id = ?").bind(nowIso(), t.id).run();
     return c.json({ test: await testDetail(c.env.DB, t.id) });
   })
@@ -469,7 +487,10 @@ const content = new Hono<AppEnv>()
   .delete("/tests/:id", requirePermission("tests.manage"), async (c) => {
     const t = await getTest(c.env.DB, c.req.param("id"));
     requireDraft(t);
-    await c.env.DB.prepare("DELETE FROM tests WHERE id = ?").bind(t.id).run();
+    await c.env.DB.batch([
+      c.env.DB.prepare("DELETE FROM scope_items WHERE (owner_kind = 'test' AND owner_id = ?1) OR (owner_kind = 'test_topic' AND owner_id LIKE ?1 || ':%')").bind(t.id),
+      c.env.DB.prepare("DELETE FROM tests WHERE id = ?").bind(t.id),
+    ]);
     return c.body(null, 204);
   })
 

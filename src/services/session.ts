@@ -1,10 +1,11 @@
 import type { Env } from "../env";
 import { gradeAnswer } from "../agents/grader";
-import { generateQuestions } from "../agents/generator";
+import { generateQuestionsWithSelfCheck } from "../agents/generator";
 import { autoGrade } from "../engine/autograde";
 import { present } from "../engine/present";
 import { selectNext, type AskedItem, type Target, type TopicPlan } from "../engine/select";
 import { splitBody } from "../lib/questions";
+import { bankScopeFilter, graderScope, liveScope, questionScopeStatements } from "./scope";
 import {
   AUTO_GRADED, type EndReason, type ItemRow, type QuestionRow, type QuestionType, type SessionRow, type TestRow,
   type TopicRow,
@@ -64,7 +65,8 @@ const asAsked = (items: ItemRow[]): AskedItem[] =>
     }));
 
 /** Unused active bank question for a target (FR-18). `strict` keeps difficulty within ±1 and the exact type. */
-async function pickFromBank(db: D1Database, ctx: SessionCtx, target: Target, strict: boolean): Promise<QuestionRow | null> {
+async function pickFromBank(env: Env, ctx: SessionCtx, target: Target, strict: boolean): Promise<QuestionRow | null> {
+  const db = env.DB;
   const plan = ctx.plans.find((p) => p.topicId === target.topicId)!;
   const where = ["q.topic_id = ?", "q.status = 'active'", "q.id NOT IN (SELECT question_id FROM session_items WHERE session_id = ? AND question_id IS NOT NULL)"];
   const binds: unknown[] = [target.topicId, ctx.session.id];
@@ -72,6 +74,10 @@ async function pickFromBank(db: D1Database, ctx: SessionCtx, target: Target, str
     where.push(`(q.subtopic_id IS NULL OR q.subtopic_id IN (${plan.subtopicIds.map(() => "?").join(",")}))`);
     binds.push(...plan.subtopicIds);
   }
+  // FR-47: only questions whose terms fit the session's effective scope.
+  const scoped = await bankScopeFilter(env, ctx.test, target.topicId);
+  where.push(scoped.sql);
+  binds.push(...scoped.binds);
   const allowed = parseJson<QuestionType[]>(ctx.test.question_types_json, []);
   if (strict) {
     where.push("q.type = ?", "ABS(q.difficulty - ?) <= 1");
@@ -93,28 +99,40 @@ async function generateLive(env: Env, ctx: SessionCtx, target: Target): Promise<
   const { results: recent } = await env.DB.prepare(
     "SELECT prompt FROM questions WHERE topic_id = ? AND type = ? ORDER BY created_at DESC LIMIT 25",
   ).bind(target.topicId, target.type).all<{ prompt: string }>();
-  const [q] = await generateQuestions(env, {
+  const gate = await liveScope(env, ctx.test, target.topicId);
+  const [g] = await generateQuestionsWithSelfCheck(env, {
     topic: { name: topic.name, description: topic.description },
     subtopic: sub ? { name: sub.name, description: sub.description } : null,
     type: target.type,
     difficulty: target.difficulty,
     count: 1,
     avoid: recent.map((r) => r.prompt),
+    scope: gate.block,
   });
-  if (!q) return null;
+  if (!g) return null;
+  const q = g.body;
+  // FR-46: a live item passes the code check and (for what code cannot decide) the Scope Judge before it is shown.
+  const checked = await gate.check(q, g);
+  if (checked.report.status !== "pass") {
+    console.warn("live question rejected by the scope check", checked.report.violations);
+    return null;
+  }
   const { content, key } = splitBody(q);
   const id = newId("q");
-  await env.DB.prepare(
-    `INSERT INTO questions (id, topic_id, subtopic_id, type, difficulty, focus, prompt, content_json, answer_key_json, status, source)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 'ai_live')`,
-  ).bind(id, target.topicId, target.subtopicId, q.type, q.difficulty, q.focus, q.prompt, JSON.stringify(content), JSON.stringify(key)).run();
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO questions (id, topic_id, subtopic_id, type, difficulty, focus, prompt, content_json, answer_key_json, status, source)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 'ai_live')`,
+    ).bind(id, target.topicId, target.subtopicId, q.type, q.difficulty, q.focus, q.prompt, JSON.stringify(content), JSON.stringify(key)),
+    ...questionScopeStatements(env.DB, id, checked, (ctx.test as { scope_version?: number }).scope_version ?? 1),
+  ]);
   return env.DB.prepare("SELECT * FROM questions WHERE id = ?").bind(id).first<QuestionRow>();
 }
 
 async function obtainQuestion(env: Env, ctx: SessionCtx, target: Target): Promise<QuestionRow | null> {
   const mode = ctx.test.source_mode;
   if (mode !== "ai_only") {
-    const hit = await pickFromBank(env.DB, ctx, target, true);
+    const hit = await pickFromBank(env, ctx, target, true);
     if (hit) return hit;
   }
   if (mode !== "bank_only") {
@@ -126,7 +144,7 @@ async function obtainQuestion(env: Env, ctx: SessionCtx, target: Target): Promis
     }
   }
   // ai_only means no bank questions at all, even when generation fails (the topic is then exhausted).
-  return mode === "ai_only" ? null : pickFromBank(env.DB, ctx, target, false);
+  return mode === "ai_only" ? null : pickFromBank(env, ctx, target, false);
 }
 
 async function insertItem(db: D1Database, sessionId: string, fields: Omit<ItemRow, "id" | "session_id" | "seq" | "status" | "response_json" | "score" | "feedback" | "confidence" | "graded_by" | "presented_at" | "answered_at" | "graded_at">): Promise<{ item: ItemRow; created: boolean }> {
@@ -253,7 +271,7 @@ function followupDepth(item: ItemRow, items: ItemRow[]): number {
 }
 
 /** AI-grade one open item (text, coding or follow-up). Returns null on agent failure. */
-export async function gradeOpenItem(env: Env, ctx: { topics: Map<string, TopicRow> }, item: ItemRow, items: ItemRow[], allowFollowup: boolean) {
+export async function gradeOpenItem(env: Env, ctx: { topics: Map<string, TopicRow>; test?: TestRow }, item: ItemRow, items: ItemRow[], allowFollowup: boolean) {
   const key = JSON.parse(item.answer_key_json) as { rubric?: string; reference_answer?: string };
   const content = JSON.parse(item.content_json) as { language?: string };
   const response = parseJson<Record<string, unknown>>(item.response_json, {});
@@ -271,6 +289,7 @@ export async function gradeOpenItem(env: Env, ctx: { topics: Map<string, TopicRo
     answer: responseText(item, response),
     context: parent ? { question: parent.prompt, answer: responseText(parent, parseJson(parent.response_json, {})) } : null,
     allowFollowup,
+    scope: await graderScope(env, ctx.test, item.topic_id),
   });
 }
 
