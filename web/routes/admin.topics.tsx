@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Pencil, Plus, Tags, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
@@ -17,6 +17,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { TopicScopeDialog } from "@/features/scope/topic-scope-dialog";
 import { api, ApiError, errorMessage, unwrap } from "@/lib/api";
 import { can } from "@/lib/permissions";
 import { topicsQuery, type Topic } from "@/lib/queries";
@@ -34,6 +35,7 @@ function TopicsPage() {
   const q = useQuery({ ...topicsQuery, enabled: can(me, "topics.manage", "questions.manage", "tests.manage", "dashboard.view") });
   const [editing, setEditing] = useState<Editing | null>(null);
   const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
+  const [scoping, setScoping] = useState<{ id: string; name: string; parent_id: string | null } | null>(null);
   const queryClient = useQueryClient();
   const del = useMutation({
     mutationFn: (id: string) => unwrap(api.admin.topics[":id"].$delete({ param: { id } })),
@@ -87,6 +89,9 @@ function TopicsPage() {
                   </CardDescription>
                   {canEdit && (
                     <div data-slot="card-action" className="col-start-2 row-span-2 row-start-1 flex gap-1 self-start justify-self-end">
+                      <Button variant="ghost" size="icon-sm" aria-label={`Scope of ${t.name}`} title="Scope" onClick={() => setScoping(t)}>
+                        <Tags aria-hidden />
+                      </Button>
                       <Button variant="ghost" size="icon-sm" aria-label={`Edit ${t.name}`} onClick={() => setEditing({ mode: "edit", topic: t })}>
                         <Pencil aria-hidden />
                       </Button>
@@ -112,6 +117,9 @@ function TopicsPage() {
                           </div>
                           {canEdit && (
                             <>
+                              <Button variant="ghost" size="icon-sm" aria-label={`Scope of ${s.name}`} title="Scope" onClick={() => setScoping(s)}>
+                                <Tags aria-hidden />
+                              </Button>
                               <Button variant="ghost" size="icon-sm" aria-label={`Edit ${s.name}`} onClick={() => setEditing({ mode: "edit", topic: s })}>
                                 <Pencil aria-hidden />
                               </Button>
@@ -136,6 +144,7 @@ function TopicsPage() {
         </ul>
       )}
       {editing && <TopicDialog editing={editing} onClose={() => setEditing(null)} />}
+      {scoping && <TopicScopeDialog topic={scoping} canEdit={canEdit} onClose={() => setScoping(null)} />}
       <AlertDialog open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>

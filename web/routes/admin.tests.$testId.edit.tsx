@@ -4,6 +4,7 @@ import { ArrowLeft } from "lucide-react";
 import { PageHeader, usePageTitle } from "@/components/page";
 import { ErrorState, LoadingState, NoAccess } from "@/components/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { TestScopePanel } from "@/features/scope/test-scope-panel";
 import { TestForm } from "@/features/tests/test-form";
 import { api, unwrap } from "@/lib/api";
 import { can } from "@/lib/permissions";
@@ -41,17 +42,20 @@ function EditTest() {
           <AlertDescription>This test is {test.data.test.status}. Create a new test to change it.</AlertDescription>
         </Alert>
       ) : (
-        <TestForm
-          tree={topics.data.topics}
-          test={test.data.test}
-          submitLabel="Save changes"
-          cancelTo={{ to: "/admin/tests/$testId", params: { testId } }}
-          onSubmit={async (body) => {
-            await unwrap(api.admin.tests[":id"].$patch({ param: { id: testId }, json: body }));
-            await queryClient.invalidateQueries({ queryKey: ["tests"] });
-            await navigate({ to: "/admin/tests/$testId", params: { testId } });
-          }}
-        />
+        <div className="grid gap-6">
+          <TestForm
+            tree={topics.data.topics}
+            test={test.data.test}
+            submitLabel="Save changes"
+            cancelTo={{ to: "/admin/tests/$testId", params: { testId } }}
+            onSubmit={async (body) => {
+              await unwrap(api.admin.tests[":id"].$patch({ param: { id: testId }, json: body }));
+              await queryClient.invalidateQueries({ queryKey: ["tests"] });
+              await navigate({ to: "/admin/tests/$testId", params: { testId } });
+            }}
+          />
+          <TestScopePanel testId={testId} canEdit={allowed} />
+        </div>
       )}
     </>
   );

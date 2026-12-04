@@ -1,7 +1,7 @@
 import type { Env } from "../env";
 import { calibrate, calibratorRuntime, CALIBRATOR_PROMPT_VERSION, type CalibrationOutcome } from "../agents/calibrator";
 import { gradeAnswer } from "../agents/grader";
-import { generateQuestions } from "../agents/generator";
+import { generateQuestionsWithSelfCheck } from "../agents/generator";
 import { autoGrade } from "../engine/autograde";
 import {
   engineDecision, resolveDecision, servedEnvelope, type CalibratorState, type ResolvedTarget, type Surprise,
@@ -10,6 +10,7 @@ import { present } from "../engine/present";
 import { draw, newSeed, rngFor } from "../engine/rng";
 import { firstTarget, usableTypes, type AskedItem, type Target, type TopicPlan } from "../engine/select";
 import { splitBody } from "../lib/questions";
+import { bankScopeFilter, graderScope, liveScope, questionScopeStatements } from "./scope";
 import {
   AUTO_GRADED, type EndKind, type EndReason, type ItemRow, type QuestionRow, type QuestionType, type SessionRow, type TestRow,
   type TopicRow,
@@ -75,21 +76,33 @@ async function generateLive(env: Env, ctx: SessionCtx, target: Target): Promise<
   const { results: recent } = await env.DB.prepare(
     "SELECT prompt FROM questions WHERE topic_id = ? AND type = ? ORDER BY created_at DESC LIMIT 25",
   ).bind(target.topicId, target.type).all<{ prompt: string }>();
-  const [q] = await generateQuestions(env, {
+  const gate = await liveScope(env, ctx.test, target.topicId);
+  const [g] = await generateQuestionsWithSelfCheck(env, {
     topic: { name: topic.name, description: topic.description },
     subtopic: sub ? { name: sub.name, description: sub.description } : null,
     type: target.type,
     difficulty: target.difficulty,
     count: 1,
     avoid: recent.map((r) => r.prompt),
+    scope: gate.block,
   });
-  if (!q) return null;
+  if (!g) return null;
+  const q = g.body;
+  // FR-46: a live item passes the code check and (for what code cannot decide) the Scope Judge before it is shown.
+  const checked = await gate.check(q, g);
+  if (checked.report.status !== "pass") {
+    console.warn("live question rejected by the scope check", checked.report.violations);
+    return null;
+  }
   const { content, key } = splitBody(q);
   const id = newId("q");
-  await env.DB.prepare(
-    `INSERT INTO questions (id, topic_id, subtopic_id, type, difficulty, focus, prompt, content_json, answer_key_json, status, source)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 'ai_live')`,
-  ).bind(id, target.topicId, target.subtopicId, q.type, q.difficulty, q.focus, q.prompt, JSON.stringify(content), JSON.stringify(key)).run();
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO questions (id, topic_id, subtopic_id, type, difficulty, focus, prompt, content_json, answer_key_json, status, source)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 'ai_live')`,
+    ).bind(id, target.topicId, target.subtopicId, q.type, q.difficulty, q.focus, q.prompt, JSON.stringify(content), JSON.stringify(key)),
+    ...questionScopeStatements(env.DB, id, checked, (ctx.test as { scope_version?: number }).scope_version ?? 1),
+  ]);
   return env.DB.prepare("SELECT * FROM questions WHERE id = ?").bind(id).first<QuestionRow>();
 }
 
@@ -139,8 +152,19 @@ const windowStart = (test: TestRow) => new Date(Date.now() - (test.exposure_wind
  * Active bank questions this person has never seen, in the topic, of one type, at one of `difficulties`,
  * with their exposure counts in the test's window for the session's cohort, team and everyone.
  */
-async function candidates(db: D1Database, ctx: SessionCtx, topicId: string, type: QuestionType, difficulties: number[], exclude: Set<string>) {
+/** The scope filter (FR-47) per session context and topic, computed once per request. */
+const scopeFilters = new WeakMap<SessionCtx, Map<string, Promise<{ sql: string; binds: unknown[] }>>>();
+function scopeFilterFor(env: Env, ctx: SessionCtx, topicId: string) {
+  let byTopic = scopeFilters.get(ctx);
+  if (!byTopic) scopeFilters.set(ctx, (byTopic = new Map()));
+  let f = byTopic.get(topicId);
+  if (!f) byTopic.set(topicId, (f = bankScopeFilter(env, ctx.test, topicId)));
+  return f;
+}
+
+async function candidates(env: Env, ctx: SessionCtx, topicId: string, type: QuestionType, difficulties: number[], exclude: Set<string>) {
   if (!difficulties.length) return [];
+  const db = env.DB;
   const s = ctx.session;
   const plan = ctx.plans.find((p) => p.topicId === topicId);
   const where = [
@@ -158,6 +182,10 @@ async function candidates(db: D1Database, ctx: SessionCtx, topicId: string, type
     where.push(`q.id NOT IN (${[...exclude].map(() => "?").join(",")})`);
     binds.push(...exclude);
   }
+  // FR-47: only questions whose terms fit the session's effective scope.
+  const scoped = await scopeFilterFor(env, ctx, topicId);
+  where.push(scoped.sql);
+  binds.push(...scoped.binds);
   const since = windowStart(ctx.test);
   const { results } = await db.prepare(
     `SELECT q.*,
@@ -191,8 +219,8 @@ export function rankCandidates<C extends { id: string; difficulty: number; subto
   return best && { pick: best.pick, tier: best.tier, cost: best.cost };
 }
 
-async function pickTiered(db: D1Database, ctx: SessionCtx, target: Target, type: QuestionType, difficulties: number[], exclude: Set<string>, seq: number) {
-  const list = await candidates(db, ctx, target.topicId, type, difficulties, exclude);
+async function pickTiered(env: Env, ctx: SessionCtx, target: Target, type: QuestionType, difficulties: number[], exclude: Set<string>, seq: number) {
+  const list = await candidates(env, ctx, target.topicId, type, difficulties, exclude);
   const seed = ctx.session.seed ?? ctx.session.id;
   return rankCandidates(list, { difficulty: target.difficulty, subtopicId: target.subtopicId }, ctx.test.exposure_soft_cap ?? 3,
     (id) => draw(seed, `exposure:${id}`, seq));
@@ -207,11 +235,10 @@ async function serveTarget(
   env: Env, ctx: SessionCtx, target: Target, envelope: number[], exclude: Set<string>, seq: number, strict = false,
 ): Promise<Served | null> {
   const mode = ctx.test.source_mode;
-  const db = env.DB;
   if (strict) {
     // A choice that differs from the engine's (a surprise, or the agent's own) is served as chosen (G7: from the
     // bank, or written fresh where the mode allows) or not at all; the engine's target is tried next.
-    const hit = mode === "ai_only" ? null : await pickTiered(db, ctx, target, target.type, envelope, exclude, seq);
+    const hit = mode === "ai_only" ? null : await pickTiered(env, ctx, target, target.type, envelope, exclude, seq);
     if (hit) return { question: hit.pick, tier: hit.tier, widened: null };
     if (mode === "bank_only") return null;
     const q = await generateLive(env, ctx, target).catch((e) => (console.error("live generation failed", e), null));
@@ -219,10 +246,10 @@ async function serveTarget(
   }
   const types = usableTypes(parseJson<QuestionType[]>(ctx.test.question_types_json, []), remainingMs(ctx.session)).filter((t) => t !== target.type);
   if (mode !== "ai_only") {
-    const hit = await pickTiered(db, ctx, target, target.type, envelope, exclude, seq);
+    const hit = await pickTiered(env, ctx, target, target.type, envelope, exclude, seq);
     if (hit) return { question: hit.pick, tier: hit.tier, widened: null };
     for (const type of types) {
-      const other = await pickTiered(db, ctx, target, type, envelope, exclude, seq);
+      const other = await pickTiered(env, ctx, target, type, envelope, exclude, seq);
       if (other) return { question: other.pick, tier: other.tier, widened: "type" };
     }
   }
@@ -238,7 +265,7 @@ async function serveTarget(
   const rest = [1, 2, 3, 4, 5].filter((d) => !envelope.includes(d)).sort((a, b) => Math.abs(a - target.difficulty) - Math.abs(b - target.difficulty));
   for (const d of rest) {
     for (const type of [target.type, ...types]) {
-      const far = await pickTiered(db, ctx, { ...target, difficulty: d }, type, [d], exclude, seq);
+      const far = await pickTiered(env, ctx, { ...target, difficulty: d }, type, [d], exclude, seq);
       if (far) return { question: far.pick, tier: far.tier === "T1" || far.tier === "T2" ? "T2" : "T4", widened: "difficulty" };
     }
   }
@@ -457,7 +484,7 @@ function followupDepth(item: ItemRow, items: ItemRow[]): number {
 }
 
 /** AI-grade one open item (text, coding or follow-up). Returns null on agent failure. */
-export async function gradeOpenItem(env: Env, ctx: { topics: Map<string, TopicRow> }, item: ItemRow, items: ItemRow[], allowFollowup: boolean) {
+export async function gradeOpenItem(env: Env, ctx: { topics: Map<string, TopicRow>; test?: TestRow }, item: ItemRow, items: ItemRow[], allowFollowup: boolean) {
   const key = JSON.parse(item.answer_key_json) as { rubric?: string; reference_answer?: string };
   const content = JSON.parse(item.content_json) as { language?: string };
   const response = parseJson<Record<string, unknown>>(item.response_json, {});
@@ -475,6 +502,7 @@ export async function gradeOpenItem(env: Env, ctx: { topics: Map<string, TopicRo
     answer: responseText(item, response),
     context: parent ? { question: parent.prompt, answer: responseText(parent, parseJson(parent.response_json, {})) } : null,
     allowFollowup,
+    scope: await graderScope(env, ctx.test, item.topic_id),
   });
 }
 
