@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Plus } from "lucide-react";
+import { Bot, Plus } from "lucide-react";
 import { PageHeader, usePageTitle } from "@/components/page";
 import { EmptyState, ErrorState, LoadingState, NoAccess } from "@/components/states";
 import { StatusBadge } from "@/components/status-badge";
@@ -25,9 +25,16 @@ function TestsPage() {
       </Link>
     </Button>
   );
+  const askButton = can(me, "agents.use") && can(me, "tests.manage") && (
+    <Button variant="outline" asChild>
+      <Link to="/admin/agents" search={{ mode: "test_builder" }}>
+        <Bot aria-hidden /> Ask the assistant
+      </Link>
+    </Button>
+  );
   return (
     <>
-      <PageHeader title="Tests" description="Draft, publish and archive tests, invite people, and follow their sessions." actions={newButton} />
+      <PageHeader title="Tests" description="Draft, publish and archive tests, invite people, and follow their sessions." actions={(newButton || askButton) && <>{askButton}{newButton}</>} />
       {q.isPending ? (
         <LoadingState label="Loading tests" rows={5} />
       ) : q.isError ? (
