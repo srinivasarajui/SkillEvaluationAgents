@@ -46,7 +46,6 @@ export function Timer({ remainingSeconds, syncedAt, totalSeconds, onTimeUp }: { 
       >
         <Clock className="size-4" aria-hidden />
         <span aria-hidden>{formatClock(left)}</span>
-        <span className="sr-only">{spokenDuration(left)}</span>
         {near && <span className="hidden font-normal sm:inline">· nearly done</span>}
       </div>
       <p className="sr-only" role="status" aria-live="polite">
