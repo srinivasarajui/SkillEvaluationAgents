@@ -16,6 +16,8 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",
+    "@hono/zod-validator": "0.9.1",
+    "better-auth": "1.7.29",
     "hono": "^4.13.23",
     "zod": "^4.6.7"
   },
