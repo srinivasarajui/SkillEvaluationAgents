@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 420" role="img" aria-labelledby="dc-title dc-desc" class="dc">
+<title id="dc-title">Ardham avuthundaa? Ardhamaindhi!</title>
+<desc id="dc-desc">Two friendly rounded figures sit across a laptop. The indigo one asks, in a speech bubble, "అర్థమవుతుందా? Ardham avuthundaa?" The turmeric one smiles as a lightbulb drawn from muggu dots glows above it and answers "Ardhamaindhi!" (Got it!).</desc>
+<style>
+.dc{--dc-fg:var(--foreground,#262a4a);--dc-card:var(--card,#fcfdf6);--dc-dot:var(--muggu-dot,#8a8aa8);--dc-tur:var(--primary,#e8b53a);--dc-ink:var(--muggu-current,#9a6a12);--dc-ind:var(--indigo-raised,#3b3a8a);--dc-rice:var(--rice,#f8f6ee);--dc-muted:var(--muted-foreground,#5b5f80);--dc-track:var(--chart-track,#e3e7cf);--dc-on:var(--primary-foreground,#262a4a)}
+.dc .st{stroke:var(--dc-fg);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.dc .ln{fill:none}
+.dc .tx{font-family:"Noto Sans Telugu",var(--font-sans,system-ui),sans-serif}
+.dc .ray{stroke:var(--dc-ink);stroke-width:3;stroke-linecap:round}
+@media (prefers-reduced-motion:no-preference){.dc .glow{animation:dc-glow 3.2s ease-in-out infinite}}
+@keyframes dc-glow{50%{opacity:.35}}
+</style>
+<defs><radialGradient id="dc-fade" cx=".5" cy=".5" r=".6"><stop offset=".55" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient><mask id="dc-m"><rect width="560" height="420" fill="url(#dc-fade)"/></mask><pattern id="dc-grid" width="28" height="28" patternUnits="userSpaceOnUse" x="8" y="8"><circle cx="14" cy="14" r="1.6" fill="var(--dc-dot)"/></pattern></defs>
+<rect x="16" y="16" width="528" height="388" rx="36" fill="url(#dc-grid)" opacity=".45" mask="url(#dc-m)"/>
+<!-- table -->
+<rect x="48" y="330" width="464" height="12" rx="6" fill="var(--dc-track)"/>
+<path class="st ln" d="M48 336h464"/>
+<path d="M98 370q14 -12 28 0q14 12 28 0q14 -12 28 0q14 12 28 0q14 -12 28 0q14 12 28 0q14 -12 28 0q14 12 28 0q14 -12 28 0q14 12 28 0q14 -12 28 0q14 12 28 0q14 -12 28 0" fill="none" stroke="var(--dc-ink)" stroke-width="2.2" stroke-linecap="round" opacity=".55"/><g fill="var(--dc-dot)"><circle cx="112" cy="370" r="2.4"/><circle cx="140" cy="370" r="2.4"/><circle cx="168" cy="370" r="2.4"/><circle cx="196" cy="370" r="2.4"/><circle cx="224" cy="370" r="2.4"/><circle cx="252" cy="370" r="2.4"/><circle cx="280" cy="370" r="2.4"/><circle cx="308" cy="370" r="2.4"/><circle cx="336" cy="370" r="2.4"/><circle cx="364" cy="370" r="2.4"/><circle cx="392" cy="370" r="2.4"/><circle cx="420" cy="370" r="2.4"/><circle cx="448" cy="370" r="2.4"/></g>
+<!-- laptop -->
+<rect x="232" y="256" width="96" height="66" rx="7" fill="var(--dc-card)" class="st"/>
+<g fill="var(--dc-dot)"><circle cx="262" cy="276" r="2.4"/><circle cx="280" cy="276" r="2.4"/><circle cx="298" cy="276" r="2.4"/><circle cx="262" cy="292" r="2.4"/><circle cx="298" cy="292" r="2.4"/><circle cx="262" cy="308" r="2.4"/><circle cx="280" cy="308" r="2.4"/><circle cx="298" cy="308" r="2.4"/></g>
+<circle cx="280" cy="292" r="3.4" fill="var(--dc-ink)"/>
+<path d="M262 276Q280 266 298 276Q308 292 298 308Q280 318 262 308Q252 292 262 276Z" fill="none" stroke="var(--dc-ink)" stroke-width="2" opacity=".8"/>
+<rect x="214" y="322" width="132" height="10" rx="5" fill="var(--dc-card)" class="st"/>
+<!-- asker -->
+<path d="M96 333V252a50 50 0 0 1 100 0v81Z" fill="var(--dc-ind)" class="st"/>
+<path d="M190 286c14-6 22-22 22-40" fill="none" stroke="var(--dc-fg)" stroke-width="13" stroke-linecap="round"/>
+<path d="M190 286c14-6 22-22 22-40" fill="none" stroke="var(--dc-ind)" stroke-width="7" stroke-linecap="round"/>
+<circle cx="213" cy="238" r="9" fill="var(--dc-ind)" class="st"/>
+<g fill="var(--dc-rice)"><circle cx="156" cy="246" r="6"/><circle cx="180" cy="246" r="6"/></g>
+<g fill="var(--dc-ind)"><circle cx="158.5" cy="246" r="2.6"/><circle cx="182.5" cy="246" r="2.6"/></g>
+<path d="M148 230l14-4M174 224l12 2" stroke="var(--dc-rice)" stroke-width="3" stroke-linecap="round"/>
+<path d="M162 268q8 6 16 0" fill="none" stroke="var(--dc-rice)" stroke-width="3" stroke-linecap="round"/>
+<!-- answerer -->
+<path d="M366 333V258a50 50 0 0 1 100 0v75Z" fill="var(--dc-tur)" class="st"/>
+<path d="M382 252q6-7 12 0M404 252q6-7 12 0" fill="none" stroke="var(--dc-on)" stroke-width="3" stroke-linecap="round"/>
+<path d="M388 270q11 10 22 0" fill="none" stroke="var(--dc-on)" stroke-width="3" stroke-linecap="round"/>
+<g fill="var(--dc-ink)" opacity=".45"><circle cx="378" cy="266" r="5"/><circle cx="422" cy="266" r="5"/></g>
+<!-- muggu bulb -->
+<path d="M414 176c0-14-28-26-28-56a44 44 0 0 1 88 0c0 30-28 42-28 56Z" fill="var(--dc-tur)" opacity=".16"/>
+<path d="M414 176c0-14-28-26-28-56a44 44 0 0 1 88 0c0 30-28 42-28 56Z" fill="none" stroke="var(--dc-ink)" stroke-width="5" stroke-linecap="round" stroke-dasharray="0 10.4"/>
+<path class="st ln" d="M416 186h28M419 195h22"/>
+<g fill="var(--dc-fg)"><circle cx="430" cy="98" r="3"/><circle cx="410" cy="118" r="3"/><circle cx="430" cy="118" r="3"/><circle cx="450" cy="118" r="3"/><circle cx="430" cy="138" r="3"/></g>
+<g fill="none" stroke="var(--dc-fg)" stroke-width="2.2"><rect x="412" y="100" width="36" height="36" rx="13"/><rect x="412" y="100" width="36" height="36" rx="13" transform="rotate(45 430 118)"/></g>
+<g class="glow"><path class="ray" d="M430 52v-14M384 72l-10-10M476 72l10-10M366 120h-14M494 120h14"/></g>
+<!-- reply chip -->
+<g class="tx"><rect x="276" y="184" width="124" height="30" rx="15" fill="var(--dc-tur)" class="st"/>
+<path d="M368 212l14 12 -2-12" fill="var(--dc-tur)" stroke="var(--dc-fg)" stroke-width="3" stroke-linejoin="round"/><path d="M366 210.5h16" stroke="var(--dc-tur)" stroke-width="4"/>
+<circle cx="293" cy="199" r="8" fill="var(--dc-on)"/><path d="M289 199.5l3 3 5.2-5.6" fill="none" stroke="var(--dc-tur)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="306" y="204" font-family="var(--font-sans,system-ui),sans-serif" font-size="13.5" font-weight="700" fill="var(--dc-on)" textLength="86" lengthAdjust="spacingAndGlyphs">Ardhamaindhi!</text></g>
+<!-- bubble -->
+<path d="M50 40h216a22 22 0 0 1 22 22v62a22 22 0 0 1-22 22H178l-22 34-4-34H50a22 22 0 0 1-22-22V62a22 22 0 0 1 22-22Z" fill="var(--dc-card)" class="st"/>
+<text class="tx" x="158" y="94" text-anchor="middle" font-size="30" font-weight="600" fill="var(--dc-fg)" lang="te">అర్థమవుతుందా?</text>
+<text class="tx" x="158" y="126" text-anchor="middle" font-size="17" font-style="italic" fill="var(--dc-muted)" lang="te-Latn">Ardham avuthundaa?</text>
+</svg>
